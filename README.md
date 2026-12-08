@@ -19,6 +19,7 @@
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
 - Home, Discover, Library and Search, with the addons from your Stremio account
 - Profiles: up to five people per account, with faces and an optional lock. They follow your Stremio account, and addons can be on or off per profile
+- Kids profiles: only titles for children in the rows, Search and Similar, and a film older than 12 stops before it plays
 - Home Studio: three Home layouts (Classic, Cinema, Unfold), Arrange rows, trailers in the poster, and Play from Home
 - Player Studio: try the player's settings on a playing sample
 - Taste: Love, Like or Not for me, and a For you shelf with mood pills on Discover

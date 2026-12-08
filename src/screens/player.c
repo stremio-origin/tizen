@@ -45,6 +45,7 @@
 #include "core/parental.h"
 #include "ui/glass.h"
 #include "core/rating.h"
+#include "core/kids.h"
 #include "core/hproxy.h"
 #include "core/crashrep.h"
 #include "core/mp4chap.h"
@@ -181,6 +182,7 @@ static struct {
 static MkvSession *mkv;            /* the subtitle reader of the stream playing (outside P: P starts over per source) */
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
+static void kids_check(void);
 static int closeColl; static Item closeCollIt; /* closing for the next film of a collection: its page */
 static void show_osd(int keepFocus);
 static void paint_prompt(void);
@@ -2258,6 +2260,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   char v[SB_VID]; snprintf(v, sizeof v, "%s", vid && *vid ? vid : id);
   sync_stop(0); memset(&P, 0, sizeof P); sub_reset(); P.subReq = subReq; P.adxReq = adxReq; P.open = 1; P.openedAt = now_(); P.seekT = -1; P.curAud = -1; snprintf(P.curSub, sizeof P.curSub, "off");
   snprintf(P.type, sizeof P.type, "%s", type); snprintf(P.id, sizeof P.id, "%s", id); snprintf(P.vid, sizeof P.vid, "%s", v); if (aud_original_mode()) (void)tmdb_orig_lang(P.id); /* (Original audio: its language on its way while the film loads) */ snprintf(P.name, sizeof P.name, "%s", name); snprintf(P.poster, sizeof P.poster, "%s", poster); snprintf(P.bg, sizeof P.bg, "%s", bg); snprintf(P.logo, sizeof P.logo, "%s", logo);
+  kids_check(); /* (a Kids profile: the title's age asked before it plays) */
   P.meta = meta; P.ext = keep; P.nExt = nkeep; P.adx = keepA; P.nAdx = nkeepA; P.startAt = startAt; aspect_load(); set_status(""); if (!again) plRate = 1; video_set_rate(again ? plRate : 1); /* (the speed: kept for the next episode, 1x for a new title) */
   if (!strcmp(P.type, "series")) { const char *c = strrchr(P.vid, ':'); if (c && c > P.vid) { const char *q = c - 1; while (q > P.vid && *q != ':') q--; if (*q == ':') { P.season = atoi(q + 1); P.episode = atoi(c + 1); } } } /* known from the id, the metadata or not */
   memset(&P.pg.g, 0, sizeof P.pg.g); P.pg.age = 0; P.pg.certAge = -1; P.pg.guideIn = P.pg.certIn = 0; P.pg.asked = 0; P.pg.sess++; P.pg.at = P.pg.askAt = 0; mo_set(&P.pgA, 0); mo_set(&P.pgY, -10);
@@ -2741,8 +2744,19 @@ void player_away(int behind) {
   if (!behind) { if (awayHold && P.open && !P.closing && paused()) show_osd(1); awayHold = 0; return; }
   if (!P.open || P.closing) return;
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
+/* a Kids profile (core/kids.h): the title's age, from the same two sources as the viewer notice, asked as a stream
+   starts. Either saying older than KIDS_MAX_AGE stops the film (on the next frame: a known answer comes at once,
+   before the player is up); neither known lets it play (the lists have chosen already). A trailer is never asked */
+static unsigned kidsSess; static int kidsBlock, kidsAge;
+static void kids_answer(int age, void *ud) { if ((unsigned)(uintptr_t)ud != kidsSess || kids_age_ok(age)) return; if (!kidsBlock) fprintf(stderr, "[kids] age %d: stopped on a Kids profile\n", age); kidsBlock = 1; kidsAge = age; }
+static void kids_on_pg(const ParGuide *g, void *ud) { kids_answer(kids_age_of_guide(g), ud); }
+static void kids_on_age(const Rating *r, void *ud) { kids_answer(r ? rating_age(r) : -1, ud); }
+static void kids_check(void) { kidsSess++; kidsBlock = 0; if (!kids_on() || !strcmp(P.type, "other") || strncmp(P.id, "tt", 2)) return;
+  parental_get(P.id, kids_on_pg, (void *)(uintptr_t)kidsSess); rating_get(P.type, P.id, kids_on_age, (void *)(uintptr_t)kidsSess); }
+static void kids_tick(void) { if (!kidsBlock || !P.open || P.closing) return; kidsBlock = 0; kidsSess++; video_pause(); close_player(0, 0);
+  char a[8]; snprintf(a, sizeof a, "%d", kidsAge); toast(T1("Not for a Kids profile: {age}+", "age", a), 3500, NULL); }
 void player_tick(float dt) {
-  speed_tick(); taste_watch_tick(dt);
+  speed_tick(); taste_watch_tick(dt); kids_tick();
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
   status_tick(); pw_tick(); ps_tick(); if (getenv("SB_PREV_LOG")) sp_dev_log(); { static double npAt; if (now_() - npAt > 1) { npAt = now_(); np_tick(); } }

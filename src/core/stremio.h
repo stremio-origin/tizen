@@ -19,6 +19,7 @@ typedef struct {
   int ep; char epName[256];      /* an episode card on a title page: its menu offers the streams */
   int newEp; double airAt;       /* Continue Watching: new episodes out since it was watched; Upcoming: when it airs */
   int shape;                     /* the addon's posterShape: 0 poster (2:3), 1 landscape (16:9), 2 square (#116) */
+  int kg;                        /* for a Kids profile, from its genres (core/kids.h): 0 not known, 1 for children, 2 not */
 } Item;
 typedef struct { Item *items; int n; int total; /* total: the metas in the answer (a page may hold more than kept); -1: the source did not answer */ } ItemList;
 

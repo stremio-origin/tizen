@@ -1,5 +1,6 @@
 /* Taste: marks, quiet signals, starts, the build on a worker thread, the row (see taste.h) */
 #include "core/taste.h"
+#include "core/kids.h"
 #include "core/tastegraph.h"
 #include "core/tastectx.h"
 #include "core/store.h"
@@ -45,7 +46,9 @@ int taste_next_mark(int m) { return m == TASTE_NONE ? TASTE_LOVE : m == TASTE_LO
 const char *taste_mark_icon(int m) { return m == TASTE_LOVE ? "tm_love" : m == TASTE_LIKE ? "tm_like" : m == TASTE_NO ? "tm_no" : "tm_none"; }
 const char *taste_mark_name(int m) { return T(m == TASTE_LOVE ? "Love" : m == TASTE_LIKE ? "Like" : m == TASTE_NO ? "Not for me" : "Rate"); }
 int taste_hidden(const char *id) { return taste_mark(id) == TASTE_NO; }
-int taste_hide_list(ItemList *l) {
+static int hide_marked(ItemList *l);
+int taste_hide_list(ItemList *l) { int n = hide_marked(l); return n + kids_filter_list(l); } /* (and on a Kids profile, what is not for children: core/kids.h) */
+static int hide_marked(ItemList *l) {
   if (!SB_TASTE_MARKS || !l || !l->n || !cJSON_GetArraySize(marks())) return 0; int k = 0, out = 0;
   for (int i = 0; i < l->n; i++) { if (taste_hidden(l->items[i].id)) { out++; continue; } if (k != i) l->items[k] = l->items[i]; k++; } l->n = k; return out; }
 
@@ -415,9 +418,12 @@ static void fill_item(Item *it, const Pick *p) {
   if (p->back[0]) { snprintf(u, sizeof u, "https://image.tmdb.org/t/p/w1280%s", p->back); cJSON_AddStringToObject(m, "background", u); }
   if (p->ov) cJSON_AddStringToObject(m, "description", p->ov); if (p->year) cJSON_AddNumberToObject(m, "year", p->year);
   if (p->runtime) { char r[24]; snprintf(r, sizeof r, "%d min", p->runtime); cJSON_AddStringToObject(m, "runtime", r); } if (p->vote > 0) cJSON_AddNumberToObject(m, "imdbRating", roundf(p->vote * 10) / 10);
-  sb_fill_item(it, m, p->ty == 's' ? "series" : "movie"); cJSON_Delete(m); }
+  sb_fill_item(it, m, p->ty == 's' ? "series" : "movie"); cJSON_Delete(m); it->kg = kids_class_tmdb(p->gen, p->ng); } /* (a Kids profile: TMDB's genres decide) */
 static int lib_watched_now(const char *id) { cJSON *l = lib_get(id); const cJSON *s = js_obj(l, "state"); return js_num(s, "overallTimeWatched", 0) > 5 * 60000.0 || js_num(s, "timesWatched", 0) > 0; }
-int taste_row(ItemList *out, int max) {
+static int taste_row_(ItemList *out, int max);
+/* a Kids profile: only titles for children (core/kids.h), the others taken out after the row is made */
+int taste_row(ItemList *out, int max) { int n = taste_row_(out, max); if (n > 0 && kids_filter_list(out)) n = out->n; return n; }
+static int taste_row_(ItemList *out, int max) {
   memset(out, 0, sizeof *out); if (!SB_TASTE_ROW) return 0; TasteMoment M; taste_moment(&M); out->items = calloc((size_t)max + 1, sizeof(Item)); if (!out->items) return 0;
   int mood = M.chosen > TMD_FORYOU && M.chosen < TMD_MORE ? M.chosen : 0;
   /* For you: a specific call's title first */

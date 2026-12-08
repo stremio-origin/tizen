@@ -51,6 +51,8 @@ int  profiles_set_pin(const char *id, const char *pin4);   /* pin4 NULL: unlocke
 int  profiles_check_pin(const char *id, const char *pin4); /* 1 right (or not locked) */
 int  profiles_locked(const char *id);
 int  profiles_delete(const char *id);                      /* never main; the one in use: main takes over */
+int  profiles_set_kids(const char *id, int on);            /* a Kids profile: only titles for children (core/kids.h); never main */
+int  profiles_kids(const char *id);                        /* 1 a Kids profile */
 double profiles_pin_wait(void);  /* seconds the lock stays closed after five wrong codes (0: open); a wrong code counted with profiles_pin_wrong */
 void profiles_pin_wrong(void);
 void profiles_pin_right(void);

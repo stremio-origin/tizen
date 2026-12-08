@@ -5,6 +5,7 @@
 #include <SDL2/SDL.h>
 #include "screens/search.h"
 #include "core/keys.h"
+#include "core/kids.h"
 #include "core/i18n.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -75,7 +76,8 @@ static void link_label(char *out, size_t cap) { const char *u = S.link; out[0] =
   out[o] = 0; if (!out[0]) snprintf(out, cap, "%s", T("Link")); }
 static int linkPhone; /* the link came from the phone page (else typed or pasted here) */
 static void play_link(void) {
-  if (!S.link[0]) return; Stream st; memset(&st, 0, sizeof st); char nm[200]; link_label(nm, sizeof nm);
+  if (!S.link[0]) return; if (kids_on()) { toast(T("Not on a Kids profile"), 2600, NULL); linkPhone = 0; return; } /* (a link is anything: no genres, no age) */
+  Stream st; memset(&st, 0, sizeof st); char nm[200]; link_label(nm, sizeof nm);
   if (!strncasecmp(S.link, "magnet:", 7)) { if (!sb_magnet_url(S.link, st.url, sizeof st.url)) { toast(T("This magnet link names no torrent"), 2600, NULL); return; } st.p2p = 1; }
   else snprintf(st.url, sizeof st.url, "%s", S.link);
   snprintf(st.name, sizeof st.name, "%s", nm); snprintf(st.title, sizeof st.title, "%s", nm);
@@ -154,16 +156,17 @@ static void on_coll(int status, const unsigned char *body, size_t len, void *ud)
   cJSON *j = status == 200 && body ? cJSON_ParseWithLength((const char *)body, len) : NULL; const cJSON *r; int n = 0; Item *it = calloc(2, sizeof(Item));
   if (it) cJSON_ArrayForEach(r, js_arr(j, "results")) { if (n >= 2) break; const char *nm = js_str(r, "name", ""), *pp = js_str(r, "poster_path", ""); int id = (int)js_num(r, "id", 0);
     if (!id || !*nm || !*pp || !words_in(S.q, nm)) continue; Item *x = &it[n++]; snprintf(x->type, sizeof x->type, "collection"); snprintf(x->id, sizeof x->id, "coll:t%d", id); snprintf(x->name, sizeof x->name, "%s", nm); snprintf(x->poster, sizeof x->poster, "https://image.tmdb.org/t/p/w342%s", pp); }
-  cJSON_Delete(j); S.coll.items = it; S.coll.n = n; if (n) fprintf(stderr, "[search] %d collection(s) for the query\n", n); /* (never the words typed: the log may be shared) */ merge(); }
+  cJSON_Delete(j); if (kids_on()) n = 0; /* (a Kids profile: TMDB's collections carry no genres here) */ S.coll.items = it; S.coll.n = n; if (n) fprintf(stderr, "[search] %d collection(s) for the query\n", n); /* (never the words typed: the log may be shared) */ merge(); }
 static void on_sug(ItemList *l, char names[6][128], int nn, void *ud) {
   if ((unsigned)(uintptr_t)ud != S.tok) { if (l) itemlist_free(l); return; }
-  itemlist_clear(&S.top); S.topFail = !l || l->total < 0; if (l) { S.top = *l; free(l); }
+  itemlist_clear(&S.top); S.topFail = !l || l->total < 0; if (l) { kids_filter_list(l); S.top = *l; free(l); } /* (a Kids profile: IMDb's suggestions carry no genres, none kept) */
+  if (kids_on()) nn = 0; /* (nor their names) */
   S.nsug = 0; for (int i = 0; i < nn && S.nsug < 6; i++) { int dup = 0; for (int k = 0; k < S.nsug; k++) if (!strcasecmp(S.sug[k], names[i])) dup = 1; if (!dup && names[i][0]) snprintf(S.sug[S.nsug++], 128, "%s", names[i]); }
   S.topDone = 1; if (!S.firstAt) S.firstAt = app_now(); merge();
 }
 /* a catalog's answer: the query's token above, the catalog's place in the low 5 bits */
 static void on_cat(ItemList *l, int cached, void *ud) { (void)cached; uintptr_t t = (uintptr_t)ud; int c = (int)(t & 31);
-  if ((unsigned)(t >> 5) != (S.tok & 0x7ffffff) || c >= S.ncat) { itemlist_free(l); return; } itemlist_clear(&S.cat[c]); S.catFail[c] = l->total < 0; if (!S.catFail[c]) { int k = 0; for (int i = 0; i < l->n; i++) if (!notice_item(&l->items[i])) k++; else fprintf(stderr, "[search] catalog %d sent a notice, left out: %s (%s)\n", c, l->items[i].name, l->items[i].id); S.catFail[c] = l->n > 0 && !k; } /* only notices: failed too */
+  if ((unsigned)(t >> 5) != (S.tok & 0x7ffffff) || c >= S.ncat) { itemlist_free(l); return; } kids_filter_list(l); /* (a Kids profile: only titles for children) */ itemlist_clear(&S.cat[c]); S.catFail[c] = l->total < 0; if (!S.catFail[c]) { int k = 0; for (int i = 0; i < l->n; i++) if (!notice_item(&l->items[i])) k++; else fprintf(stderr, "[search] catalog %d sent a notice, left out: %s (%s)\n", c, l->items[i].name, l->items[i].id); S.catFail[c] = l->n > 0 && !k; } /* only notices: failed too */
   S.cat[c] = *l; free(l); S.catDone[c] = 1; if (!S.firstAt) S.firstAt = app_now(); merge(); }
 static void urlenc(const char *s, char *out, size_t cap) { size_t o = 0; for (; *s && o + 4 < cap; s++) { unsigned char c = *s; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') out[o++] = c; else o += snprintf(out + o, cap - o, "%%%02X", c); } out[o] = 0; }
 static void live(void) {

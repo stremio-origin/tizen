@@ -16,6 +16,7 @@
 #include "core/net.h"
 #include "core/coll.h"
 #include "core/taste.h"
+#include "core/kids.h"
 
 #define COLS 6
 static struct { DetailParams p; ItemList items; int idx; char title[300], sub[200]; int loading, empty, person, coll, pendTmdb; double pendAt; unsigned collVer; char from[16], ckey[24]; double loadT0; struct { float x, y; int shown; Timer1 pop; } ring; Tween gridY; Timer1 fade; Nudge nudge; unsigned gen; } G;
@@ -63,6 +64,7 @@ static void sim_merge(void) {
   for (int i = 0; i < simG.n; i++) ADD(&simG.items[i]);
   for (int i = 0; i < simC.n && G.items.n < (simG.n ? 30 : 40); i++) ADD(&simC.items[i]);
   #undef ADD
+  kids_filter_list(&G.items); /* (a Kids profile: only titles for children, the collection's films too) */
   G.loading = 0; G.empty = G.items.n == 0; if (!had) { timer_start(&G.fade, 0.3f); G.idx = 0; } else { G.idx = 0; for (int i = 0; i < G.items.n; i++) if (!strcmp(G.items.items[i].id, focusId)) G.idx = i; } G.ring.shown = 0; }
 static void on_sim(ItemList *l, void *ud) { if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM) { if (l) itemlist_free(l); return; } itemlist_clear(&simG); if (l) { simG = *l; free(l); } simGot = 1; sim_merge(); }
 static void on_cat(ItemList *l, int cached, void *ud) {

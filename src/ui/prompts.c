@@ -52,7 +52,13 @@ void ui_next_card(float right, float bottom, float s, const NextCardSpec *c, flo
     wwrapped(c->ov, ax + 6 * s, y + 6 * s + (33 * s - text_line_height(PX(24, s))) / 2, cw - 44 * s, 2, PX(24, s), 400, WHITE_A(199), 33 * s);
     gfx_opacity_pop(); gfx_clip_pop(); y += ovH; }
   y += 18 * s; { float hx = ax + 6 * s, cy2 = y + 18 * s; hx += key_hint_s(hx, cy2, K_OK, c->key, WHITE_A(230), 0, s) + 28 * s;
-    if (k < 0.5f || hx + 48 * s + text_width(T("Watch credits"), PX(22, s), 600, 0) <= cx + cw - 16 * s) key_hint_s(hx, cy2, K_BACK, T("Watch credits"), WHITE_A(230), 0, s); } /* (the compact card: Back's words only where they fit; the key works as always) */
+    /* Back's words: the full ones where they fit, else the short ones ("End credits"), else (the large card only) cut
+       with an ellipsis; the compact card leaves them out when even the short ones don't fit. The key works as always.
+       (Some languages run long here: Italian's "Guarda i titoli di coda" went past the card's edge.) */
+    float room = cx + cw - 16 * s - hx - 48 * s; const char *bl = T("Watch credits");
+    if (text_width(bl, PX(22, s), 600, 0) > room) bl = T("End credits");
+    if (text_width(bl, PX(22, s), 600, 0) <= room) key_hint_s(hx, cy2, K_BACK, bl, WHITE_A(230), 0, s);
+    else if (k < 0.5f) { float kw = key_hint_s(hx, cy2, K_BACK, "", WHITE_A(230), 0, s); if (room > 0 && PX(22, s) >= TINY) text_draw(bl, hx + kw + 10 * s, cy2 - text_line_height(PX(22, s)) / 2.0f, PX(22, s), 600, WHITE_A(230), 0, room, ALIGN_LEFT); } }
 }
 
 float ui_pill_height(float s) { return 74 * s; }

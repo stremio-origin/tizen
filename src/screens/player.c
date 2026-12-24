@@ -1410,19 +1410,25 @@ static void aspect_load(void) { char k[96]; aspect_key(k, sizeof k); const char 
 /* the web sizes the picture's box (Fill / Zoom go past the screen); a TV's plane blanks for a rectangle that leaves
    the screen, so the part of that box on the screen is shown as a crop of the frame instead */
 void player_reapply_window(void);
+/* where the picture is on the screen, as last asked for (picR[2] 0: not known yet, or all of it): the bars round it are
+   ours to draw on Samsung, see bars_draw */
+static float picR[4];
+static void pic_at(float x, float y, float w, float h) { picR[0] = x; picR[1] = y; picR[2] = w; picR[3] = h; }
 static void apply_aspect(void) {
   int vw = video_width(), vh = video_height(); float W = SB_W, H = SB_H; P.lastVw = vw; P.lastVh = vh;
   if (growPending || growAt > 0 || shrinkAt > 0) return; /* a preview growing or shrinking places the picture itself every frame (its framing comes as it ends): never a full-screen jump in the middle */
-  if (!vw || !vh) { video_set_window(0, 0, W, H); return; }
+  if (!vw || !vh) { pic_at(0, 0, 0, 0); video_set_window(0, 0, W, H); return; }
   float fit = fminf(W / vw, H / vh), fill = fmaxf(W / vw, H / vh), k = fit; int wide = fabsf((float)vw / vh - W / H) < 0.03f;
   if (!strcmp(P.aspect, "fill")) k = wide ? fit * 1.12f : fill; else if (!strcmp(P.aspect, "zoom")) k = wide ? fit * 2.39f / (W / H) : fill * 1.15f;
   float fw = roundf(vw * fit), fh = roundf(vh * fit), fx = roundf((W - fw) / 2), fy = roundf((H - fh) / 2);
+  pic_at(fx, fy, fw, fh);
   if (k == fit) { video_set_window(fx, fy, fw, fh); return; }
   float w = roundf(vw * k), h = roundf(vh * k), x = roundf((W - w) / 2), y = roundf((H - h) / 2);
   float dx = fmaxf(0, x), dy = fmaxf(0, y), dw = fminf(W, x + w) - dx, dh = fminf(H, y + h) - dy;
   int sx = (int)roundf((dx - x) / k), sy = (int)roundf((dy - y) / k), sw = (int)roundf(dw / k), sh = (int)roundf(dh / k);
   if (sx + sw > vw) sw = vw - sx; if (sy + sh > vh) sh = vh - sy;
   if (!video_set_crop(sx, sy, sw, sh, dx, dy, dw, dh)) video_set_window(fx, fy, fw, fh); /* no crop on this TV: the picture stays whole */
+  else pic_at(dx, dy, dw, dh);
 }
 /* the speed: one button that cycles (0.5x to 2x, its face the number); kept while the player stays open (the next
    episode too), back to 1x for a new title; not for trailers or live channels */
@@ -2194,7 +2200,7 @@ static void start_video(void) {
   if (P.ps.on) { double fs = P.st.size > 0 ? P.st.size : P.size; ps_want(P.type, P.id, P.vid, best_dur(P.meta, P.type), P.url, fs); ps_hold(1); fprintf(stderr, "[player] its seek previews from a copy 2.5x lighter if one proves the same cut (the film %.1f GB%s)\n", fs / 1e9, film_heavy() ? ", heavy" : ""); } else ps_cancel(); /* (a light film: its own keyframes; a copy made ahead stops, never beside it) */
   P.pw.on = pw_wanted(); P.pw.held = 0; P.pw.t0 = now_(); P.pw.durAt = 0; P.pw.goAt = 0; P.pw.target = pw_target(); P.pw.eta = 0; P.pw.shown = 0; P.pw.etaShown = 0; P.pw.lastF = -1; P.pw.made = 0; P.pw.slips = 0; P.pw.holdT = 0; P.pw.gainAt = now_(); if (P.pw.on) fprintf(stderr, "[player] previews first: waiting for %d %% of them, the film loading meanwhile (OK plays at once)\n", P.pw.target);
   live_probe(); /* (after the load: video_set_live holds for this source) */
-  build_btns(); if (!P.adopt) apply_aspect(); P.res = res_of(P.sname);
+  build_btns(); if (!P.adopt) apply_aspect(); else pic_at(0, 0, 0, 0); P.res = res_of(P.sname);
   if ((episodic() || (strcmp(P.type, "movie") && strcmp(P.type, "other") && strcmp(P.vid, P.id))) && !P.isTrailer && (!P.next.has || !P.videos)) { ask_meta(); P.metaRetryAt = now_() + 20; }
   if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) { static unsigned szTok; P.sizeTok = ++szTok; net_size(P.url, on_size, (void *)(uintptr_t)P.sizeTok); } /* asked once per stream */
   asssubs_close(); picsubs_close(); pics_tex_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; }
@@ -3775,6 +3781,19 @@ void player_studio_seek(float a, unsigned tex, float asp) {
     strip_time(tS, DM.base, cx, strip_cy(k) + chh / 2);
     gfx_opacity_pop(); }
   gfx_opacity_pop(); }
+/* the bars round a picture that does not fill the screen, painted black. The window is see-through where the video plays,
+   and on Samsung nothing of ours is under it past the picture: Live TV or the app used before showed in the bars. Drawn
+   first, so subtitles and controls stay over them; not while All channels has the picture in its own box */
+static void bars_draw(void) {
+#ifdef SB_TPK
+  if (!P.live || picR[2] <= 0 || P.mode == 6 || !video_partial_plane()) return;
+  float x = picR[0], y = picR[1], r = x + picR[2], b = y + picR[3]; uint32_t c = BLACK_A(255);
+  if (y > 0) gfx_rect(0, 0, SB_W, y, c);
+  if (b < SB_H) gfx_rect(0, b, SB_W, SB_H - b, c);
+  if (x > 0) gfx_rect(0, y, x, b - y, c);
+  if (r < SB_W) gfx_rect(r, y, SB_W - r, b - y, c);
+#endif
+}
 void player_draw(void) {
   if (!P.open) return; float a = P.in.v; gfx_opacity_push(a);
   if (P.mode == 6 && !hub_on()) P.mode = 0; /* (the hub closed from elsewhere: the player has its keys again) */
@@ -3815,6 +3834,7 @@ void player_draw(void) {
 #endif
       if (lpk_take_back(P.id)) { keepVideo = 1; finish_close(); return; } close_player(0, 0); }
     return; }
+  if (!growPending && growAt <= 0) bars_draw();
   zap_shade();
   if (P.live && P.artA.v < 0.999f && P.mode == 7) { draw_subs(); draw_tray(); pstudio_draw(); } /* the Player studio: the paused film and its own lines, the tray leaving, then the studio (no controls under it) */
   else if (P.live && P.artA.v < 0.999f) { prev_shade(); draw_osd(); if (stripT >= 0 && seekK.v > 0.01f && !live_bcast()) prev_strip(stripT, stripFrom, 1); draw_tray(); if (pstudio_showing()) pstudio_draw(); } /* (the previews over the controls, under a tray) */ /* (the studio just closed: its rail and card leaving over the controls coming back) */

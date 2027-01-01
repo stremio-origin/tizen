@@ -422,8 +422,13 @@ static int at_credits(void) {
    it plays; an earlier one only once it is really watched (5 minutes, or 40 % of a short one), and then the episodes
    after it are unwatched (watching again from there); a special (season 0) never moves it */
 #define BACK_S 300.0
+static char drawnId[SB_ID], drawnVid[SB_VID]; static int drawnOn; /* drawnOn: it plays (the ones after it too) */
+void player_drawn(const char *id, const char *vid) { snprintf(drawnId, sizeof drawnId, "%s", id); snprintf(drawnVid, sizeof drawnVid, "%s", vid); drawnOn = 0; }
+static int drawn(void) {
+  if (!drawnId[0] || strcmp(drawnId, P.id)) return 0; if (!drawnOn) { if (strcmp(drawnVid, P.vid)) { drawnId[0] = 0; return 0; } drawnOn = 1; } /* (its sources closed, another one played: as ever) */
+  return strcmp(js_str(js_obj(lib_get(P.id), "state"), "video_id", ""), P.vid) != 0; } /* (by lot the very one it was at: as ever) */
 static void ep_decide(void) {
-  if (P.epState) return; if (!P.videos && P.vid[0] && strcmp(P.vid, P.id) && P.played < 20) return; /* (the episode list still coming: up to 20 s of playback, then as before) */
+  if (P.epState) return; if (drawn()) { P.epState = 3; return; } if (!P.videos && P.vid[0] && strcmp(P.vid, P.id) && P.played < 20) return; /* (the episode list still coming: up to 20 s of playback, then as before) */
   P.epState = 1; if (!episodic() || !P.videos) return;
   int sn, sp; int rn = lib_ep_rank(P.videos, P.vid, &sn); if (sn == 0) { P.epState = 3; return; }
   cJSON *l = lib_get(P.id); const char *cur = js_str(js_obj(l, "state"), "video_id", ""); if (!*cur || !strcmp(cur, P.vid)) return;
@@ -464,7 +469,8 @@ static void save_progress(int push) { double d = dur(); if (!P.id[0] || no_lib()
   P.lastSave = now_(); }
 static void mark_watched(void) {
   if (P.isTrailer || P.marked || live_title() || no_lib() || getenv("SB_PLAY_NOSAVE")) return; if (wrong_file()) return; P.marked = 1; Item it = lib_item(); cJSON *l = lib_get(P.id); if (!l) l = lib_new_item(&it);
-  if (episodic() && P.videos && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, P.videos); } /* it and the aired ones before it; the show's place on to the next (a special: itself) */
+  ep_decide(); if (P.epState == 3 && drawn()) { const char *one[1] = { P.vid }; lib_set_eps_watched(l, P.videos ? P.videos : js_arr(sb_meta_cached(P.type, P.id), "videos"), one, 1, 1); } /* (drawn by lot: itself alone) */
+  else if (episodic() && P.videos && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, P.videos); } /* it and the aired ones before it; the show's place on to the next (a special: itself) */
   else if (!strcmp(P.type, "series") && P.vid[0] && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, NULL); } /* its episode list not here yet: from the cached one (never as a film) */
   else lib_set_movie_watched(l, 1);
   fprintf(stderr, "[lib] watched (%s)\n", P.ended ? "the end" : "the credits");
@@ -2484,7 +2490,7 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *pos = video_time(); *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
-static void finish_close(void) { if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); sub_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
+static void finish_close(void) { drawnId[0] = 0; drawnOn = 0; if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); sub_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
 static int closeNext, closeSim, closeArt; static double closeAt, closeT0; /* closeArt: closed on the loading screen (its line and words fade as the logo flies back) */
 /* what plays, for a crash report's context (core/crashrep.c reads the last such line): its kind, container, picture and
    sound, and torrent / HLS / direct / the phone's file; never a title or an address */

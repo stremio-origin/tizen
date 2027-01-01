@@ -5,6 +5,7 @@
 #include "ui/spoil.h"
 #include "core/credits.h"
 #include "screens/cwmenu.h"
+#include "screens/epcard.h"
 #include "screens/streams.h"
 #include "screens/sheet.h"
 #include "screens/faces.h"
@@ -36,7 +37,7 @@
 #include "core/coll.h"
 
 #define EP_W 617.0f   /* episode card 589 + gap */
-#define MAXBTN 9 /* (Play, Trailer, Collection, Similar, Library, Reviews, the eye, the mark) */
+#define MAXBTN 9 /* (Play, Trailer, Collection, Similar, Library, Reviews, Random episode, the eye or the mark) */
 #define MAXSEASON 64
 #define MAXPPL 7 /* the first of the cast (TMDB's, in billing order): seven faces, clear of the poster */
 #define PP_VIS 10
@@ -168,7 +169,7 @@ static void play_best(void) {
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
-enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_COLL, B_MARK, B_KINDS };
+enum { B_PLAY, B_TRAILER, B_SIMILAR, B_LIB, B_EYE, B_REVIEWS, B_COLL, B_MARK, B_RANDOM, B_KINDS };
 static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
   switch (kind) {
     case B_PLAY: { cJSON *lb = lib_get(ID()); int rs = js_num(js_obj(lb, "state"), "timeOffset", 0) > 60000; *icon = "play"; snprintf(out, cap, "%s", T(rs ? "Resume" : "Play")); break; }
@@ -177,6 +178,7 @@ static void btn_label_now(int kind, char *out, size_t cap, const char **icon) {
     case B_MARK: { int m = taste_mark(ID()); *icon = taste_mark_icon(m); snprintf(out, cap, "%s", taste_mark_name(m)); break; } /* Love, Like, Not for me, or none yet */
     case B_REVIEWS: *icon = "reviews"; snprintf(out, cap, "%s", T("Reviews")); break;
     case B_COLL: { char nb[16]; snprintf(nb, sizeof nb, "%d", D.collN); *icon = "collection"; snprintf(out, cap, "%s · %s", D.collName[0] ? D.collName : T("Collection"), nb); break; } /* its name and how many films */
+    case B_RANDOM: *icon = "dice"; snprintf(out, cap, "%s", T("Random episode")); break;
     case B_LIB: { int on = lib_has(ID()); *icon = on ? "check" : "plus"; snprintf(out, cap, "%s", T(on ? "In Library" : "Library")); break; }
     default: { int w = watched_now(); *icon = w ? "eyeOff" : "eye"; snprintf(out, cap, "%s", T(w ? "Mark as unwatched" : "Mark as watched")); }
   }
@@ -202,17 +204,26 @@ static double mkPopAt = -10; static int mkPopJ = -1; static Tween mkOnT[NSEG]; /
 static void eye_toggle(void);
 static void mk_set(int j) { char im[32]; if (j < 0 || j >= NSEG) return; if (j == 0) { fpill_press(&D.pill); mkPopAt = app_now(); mkPopJ = 0; eye_toggle(); return; } /* (Watched: the title's, or the episode's in its reviews) */
   if (!imdb_of(im, sizeof im)[0]) return; int m = taste_mark(im) == MKS[j - 1] ? TASTE_NONE : MKS[j - 1]; sound_play(SND_TOGGLE); fpill_press(&D.pill); mkPopAt = app_now(); mkPopJ = j; /* (the focus pill presses as Play's does) */ taste_set_mark(im, D.p.it.type, m); D.ver++; app_refresh_boards(); }
+/* "Random episode" (screens/epcard.h): the aired ones, the specials left out */
+static int rand_n(void) { int n = 0; for (int s = 0; s < D.nseasons && n < 2; s++) if (D.seasons[s].n) for (int e = 0; e < D.seasons[s].neps && n < 2; e++) n += !unreleased(D.seasons[s].eps[e]); return n; }
+static void rand_play(const char *vid) { select_episode(vid, 0); if (best_on()) play_best_vid(vid); else detail_open_streams(vid); player_drawn(ID(), vid); } /* (drawn by lot: the series stays where it was) */
+static void rand_open(void) {
+  int m = 0, n = 0; for (int s = 0; s < D.nseasons; s++) m += D.seasons[s].neps; EpCand *l = m ? calloc((size_t)m, sizeof *l) : NULL; if (!l) return;
+  for (int s = 0; s < D.nseasons; s++) if (D.seasons[s].n) for (int e = 0; e < D.seasons[s].neps; e++) { const cJSON *v = D.seasons[s].eps[e]; if (unreleased(v) || !js_str(v, "id", "")[0]) continue; EpCand *c = &l[n++];
+    snprintf(c->vid, sizeof c->vid, "%s", js_str(v, "id", "")); snprintf(c->name, sizeof c->name, "%s", js_str(v, "name", js_str(v, "title", ""))); snprintf(c->plot, sizeof c->plot, "%s", js_str(v, "overview", js_str(v, "description", ""))); snprintf(c->still, sizeof c->still, "%s", js_str(v, "thumbnail", "")); c->s = D.seasons[s].n; c->e = (int)js_num(v, "episode", js_num(v, "number", 0)); c->watched = ep_watched(v); }
+  if (!n) { free(l); return; } epcard_open(ID(), l, n, rand_play); }
 static void make_btns(void) {
   char im[32]; int kinds[MAXBTN], n = 0;
   kinds[n++] = B_PLAY; /* always: the best stream on, it plays it (held: all of them); off, it opens the list */
   if (trailer_available(D.meta, ID())) kinds[n++] = B_TRAILER;
   if (D.collKey[0] && D.collN >= 2) kinds[n++] = B_COLL; /* (in a collection: before Similar) */
   kinds[n++] = B_SIMILAR; kinds[n++] = B_LIB; if (imdb_of(im, sizeof im)[0] && is_series()) kinds[n++] = B_REVIEWS; /* (a film: Down reaches its reviews; a series' Down is its episodes) */
+  if (is_series() && rand_n() >= 2) kinds[n++] = B_RANDOM;
   if (SB_TASTE_MARKS && imdb_of(im, sizeof im)[0]) kinds[n++] = B_MARK; else kinds[n++] = B_EYE; /* (Watched is the mark pill's first part; alone only where there are no marks) */
-  int same = n == D.nbtn; for (int i = 0; same && i < n; i++) same = D.btn[i].kind == kinds[i];
+  int fk = D.btnIdx < D.nbtn ? D.btn[D.btnIdx].kind : -1, same = n == D.nbtn; for (int i = 0; same && i < n; i++) same = D.btn[i].kind == kinds[i];
   if (!same) { /* the buttons change (a trailer or the reviews became known): laid out again in place */
     for (int i = 0; i < n; i++) { Btn *b = &D.btn[i]; int keep = i < D.nbtn ? 1 : 0; float x = keep ? b->x.v : (i ? D.btn[i - 1].x.v + BD + BG : 0); memset(b, 0, sizeof *b); b->kind = kinds[i]; qt_set(&b->x, x); }
-    D.nbtn = n; }
+    D.nbtn = n; for (int i = 0; i < n; i++) if (kinds[i] == fk) D.btnIdx = i; } /* (the focus stays on its button) */
   if (D.btnIdx >= D.nbtn) D.btnIdx = D.nbtn - 1;
 }
 static Item meta_item(void) { Item it; memset(&it, 0, sizeof it); if (D.meta) sb_fill_item(&it, D.meta, D.p.it.type); else it = D.p.it; snprintf(it.id, sizeof it.id, "%s", ID()); snprintf(it.type, sizeof it.type, "%s", D.p.it.type); if (!it.name[0]) snprintf(it.name, sizeof it.name, "%s", D.p.it.name); return it; }
@@ -235,6 +246,7 @@ static void btn_act(int kind) {
   else if (kind == B_SIMILAR) { DetailParams p; memset(&p, 0, sizeof p); p.it = meta_item(); app_go(SCR_SIM, &p, 0); }
   else if (kind == B_COLL) { DetailParams p; memset(&p, 0, sizeof p); snprintf(p.it.type, sizeof p.it.type, "collection"); snprintf(p.it.id, sizeof p.it.id, "coll:%s", D.collKey); snprintf(p.it.name, sizeof p.it.name, "%s", D.collName); snprintf(p.it.videoId, sizeof p.it.videoId, "%s", ID()); app_go(SCR_SIM, &p, 0); } /* (videoId: the film it was opened from) */
   else if (kind == B_LIB) { Item it = meta_item(); int was = lib_has(it.id); sound_play(SND_TOGGLE); cwmenu_fx_lib(!was, &it); lib_toggle(&it); app_refresh_boards(); } /* the chip, as from a card's menu */
+  else if (kind == B_RANDOM) rand_open();
   else if (kind == B_EYE) eye_toggle();
   else if (kind == B_REVIEWS) show_reviews();
   else if (kind == B_MARK) mk_set(D.mkSel); /* the mark under the focus (Not for me: the title leaves every row; here it stays) */
@@ -406,10 +418,10 @@ static void render0(void);
 static int homePlay; /* opened by Play from Home only to find the episode: 1 playing asked, 2 the player open; it closing, back to Home (never this page) */
 static void render(void) { int pn = D.p.playNow; D.p.playNow = 0; render0(); if (pn) { fprintf(stderr, "[detail] Play from Home: its Play, now its episode is known\n"); homePlay = 1; play_best(); } }
 static void render0(void) {
+  if (is_series()) build_seasons(); /* (before the buttons: Random episode counts the episodes, and the ones from before point into the details just let go) */
   D.ver++; int hadPpl = D.nppl; make_btns(); load_watched(); ppl_build(); facts_build(); logo_pick();
   if (D.moreWait) show_more(); else if (D.nppl && !hadPpl && !D.hadPpl) timer_start(&D.pplIn, 0.42f); /* credits that came late fade up on their own */
   D.hadPpl = D.nppl > 0; D.col = -1;
-  if (is_series()) build_seasons();
   int snap = app_now() - D.openAt < 3;
   if (is_series()) {
     const char *av = D.p.it.videoId[0] && strcmp(D.p.it.videoId, ID()) ? D.p.it.videoId : NULL;

@@ -51,10 +51,10 @@
 Scr SCR = SCR_HOME;
 Screen *screens[SCR_N];
 Screen *app_overlay;
-static Screen *seenOv[8]; static int nseenOv; /* overlays that have shown: drawn and ticked while they close */
-static Screen *ovOpener[8], *lastOv; /* what each was opened over: one closing back onto it stays above it till gone (a sheet held open over All channels, which is full screen) */
+static Screen *seenOv[16]; static int nseenOv; /* overlays that have shown: drawn and ticked while they close */
+static Screen *ovOpener[16], *lastOv; /* what each was opened over: one closing back onto it stays above it till gone (a sheet held open over All channels, which is full screen) */
 static int ov_idx(Screen *s) { for (int k = 0; k < nseenOv; k++) if (seenOv[k] == s) return k; return -1; }
-void app_overlay_keep(Screen *s) { for (int k = 0; k < nseenOv; k++) if (seenOv[k] == s) return; if (nseenOv < 8) seenOv[nseenOv++] = s; } /* drawn and ticked from now on, shown or not */
+void app_overlay_keep(Screen *s) { for (int k = 0; k < nseenOv; k++) if (seenOv[k] == s) return; if (nseenOv < 16) seenOv[nseenOv++] = s; } /* drawn and ticked from now on, shown or not */
 int app_splash_done;
 int app_launch_cast; /* the app was opened by a phone to play something (launch params "cast":1, Android TV ?cast=1) */
 char app_dev_play[1024], app_dev_title[160]; /* development builds only (not made by tools/release.sh): launch params "devPlay" (an http(s) address) and "devTitle", played as SB_PLAY is, through the TV's own launcher so it is on screen */
@@ -1170,7 +1170,7 @@ void app_tick(float dt) {
   if (screens[SCR] && screens[SCR]->tick) screens[SCR]->tick(dt);
   /* every overlay that has shown keeps ticking after it lets go (its closing motion plays out, and its state settles:
      frozen half-closed, the next opening was taken for a reopening mid-close and skipped its entrance) */
-  if (app_overlay) { int k = 0; for (; k < nseenOv; k++) if (seenOv[k] == app_overlay) break; if (k == nseenOv && nseenOv < 8) seenOv[nseenOv++] = app_overlay; }
+  if (app_overlay) { int k = 0; for (; k < nseenOv; k++) if (seenOv[k] == app_overlay) break; if (k == nseenOv && nseenOv < 16) seenOv[nseenOv++] = app_overlay; }
   if (app_overlay != lastOv) { int k = app_overlay ? ov_idx(app_overlay) : -1, w = lastOv ? ov_idx(lastOv) : -1; if (k >= 0 && !(w >= 0 && ovOpener[w] == app_overlay)) ovOpener[k] = lastOv; /* (coming back to it: it keeps what it was opened over) */ lastOv = app_overlay; }
   for (int k = 0; k < nseenOv; k++) if (seenOv[k] != app_overlay && seenOv[k]->tick) seenOv[k]->tick(dt);
   if (app_overlay && app_overlay->tick) app_overlay->tick(dt);

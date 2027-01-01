@@ -1,4 +1,5 @@
 #include "platform/plat.h"
+#include "core/again.h"
 #include <pthread.h>
 #include "core/notify.h"
 #include "core/stremio.h"
@@ -761,12 +762,13 @@ static void show_id_of(const cJSON *lit, const cJSON *videos, char *out, size_t 
   const char *vid = js_str(cJSON_GetArrayItem(videos, 0), "id", ""); size_t k = strcspn(vid, ":"); if (k >= cap) k = cap - 1; memcpy(out, vid, k); out[k] = 0; }
 /* what shows: the library's marks, and on top of them the episodes the connected Trakt account has watched (never
    written back: Settings > Trakt > Watched marks from Trakt) */
-void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *flags) {
+void lib_ep_known_map(const cJSON *lit, const cJSON *videos, int *flags) {
   ep_watched_raw(lit, videos, flags); if (!tw_on()) return;
   char sid[SB_ID]; show_id_of(lit, videos, sid, sizeof sid); if (!tw_show_known(sid)) return;
   int n = cJSON_GetArraySize(videos); if (n > WATCH_MAX) n = WATCH_MAX; int k = 0; const cJSON *v;
   cJSON_ArrayForEach(v, videos) { if (k >= n) break; const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season"), *ep = cJSON_GetObjectItemCaseSensitive(v, "episode");
     if (!flags[k] && cJSON_IsNumber(se) && cJSON_IsNumber(ep) && tw_ep(sid, (int)se->valuedouble, (int)ep->valuedouble)) flags[k] = 1; k++; } }
+void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *flags) { lib_ep_known_map(lit, videos, flags); char sid[SB_ID]; show_id_of(lit, videos, sid, sizeof sid); again_map(sid, videos, flags, WATCH_MAX); }
 static void ep_encode(cJSON *s, const cJSON *videos, const int *flags) {
   static char ids[WATCH_MAX][80]; int nid = ordered_ids(videos, ids, WATCH_MAX); unsigned char bytes[WATCH_MAX / 8] = { 0 }; int last = -1;
   for (int i = 0; i < nid; i++) { int k = 0; const cJSON *v; int on = 0; cJSON_ArrayForEach(v, videos) { if (!strcmp(js_str(v, "id", ""), ids[i])) on = flags[k]; k++; } if (on) { bytes[i >> 3] |= 1 << (i & 7); last = i; } }
@@ -832,7 +834,7 @@ int lib_movie_watched(const cJSON *l) { if (tw_movie(js_str(l, "_id", ""))) retu
 int lib_series_watched(const cJSON *l, const cJSON *videos) {
   if (!videos || !cJSON_GetArraySize(videos)) return 0; const cJSON *s = js_obj(l, "state"); char sid[SB_ID]; show_id_of(l, videos, sid, sizeof sid); /* (l NULL: a show not in the library, its marks from Trakt alone) */
   if (!tw_show_known(sid) && (!s || (!js_str(s, "watched", "")[0] && !js_arr(s, "watchedEpisodes")))) return 0;
-  static int flags[WATCH_MAX]; lib_ep_watched_map(l, videos, flags); int k = 0, n = 0; const cJSON *v; time_t now = time(NULL);
+  static int flags[WATCH_MAX]; lib_ep_known_map(l, videos, flags); int k = 0, n = 0; const cJSON *v; time_t now = time(NULL);
   cJSON_ArrayForEach(v, videos) { const cJSON *se = cJSON_GetObjectItemCaseSensitive(v, "season"); if (!cJSON_IsNumber(se) || se->valuedouble == 0) { k++; continue; }
     const char *rel = js_str(v, "released", js_str(v, "firstAired", NULL)); double r = 0; if (rel) { cJSON tmp = { 0 }; tmp.type = cJSON_String; tmp.valuestring = (char *)rel; r = tms(&tmp); }
     if (!r || r > (double)now * 1000) { k++; continue; } n++; if (!flags[k]) return 0; k++; }
@@ -947,7 +949,29 @@ static void trakt_hand(const Item *it, const cJSON *videos, int on) {
   char sid[SB_ID]; show_id_of(NULL, videos, sid, sizeof sid); if (!sid[0]) copy_str(sid, sizeof sid, it->id);
   tw_mark_eps(sid, se, n, on); free(se); cJSON_Delete(own);
 }
-void lib_set_watched(const Item *it, const cJSON *videos, int on) { set_watched(it, videos, on); trakt_hand(it, videos, on); } /* (by hand) */
+/* ---- a series watched again: its place moves as ever, its marks stay ---- */
+static int again_place(const cJSON *videos, const char *vid, char *nv, size_t cap) { /* the next one out after it, the specials left out */
+  static char ids[WATCH_MAX][80]; int nid = ordered_ids(videos, ids, WATCH_MAX), r = -1; double now = (double)time(NULL) * 1000; for (int i = 0; i < nid && r < 0; i++) if (!strcmp(ids[i], vid)) r = i; if (r < 0) return 0;
+  for (int i = r + 1; i < nid; i++) { int j = ep_index(videos, ids[i]); const cJSON *v = j >= 0 ? cJSON_GetArrayItem(videos, j) : NULL; if (!v || ep_special(v)) continue; if (ep_aired(v) > now) return 0; copy_str(nv, cap, ids[i]); return 1; } return 0; }
+int lib_again_can(const Item *it, const cJSON *videos) {
+  cJSON *l = lib_get(it->id); double now = (double)time(NULL) * 1000; const cJSON *f = l && !again_on(it->id) ? again_first(videos, now) : NULL; if (!f) return 0; static int fl[WATCH_MAX]; lib_ep_known_map(l, videos, fl);
+  double se = js_num(f, "season", 1); int k = 0, n = 0; const cJSON *v; cJSON_ArrayForEach(v, videos) { if (k >= WATCH_MAX) break; if (js_num(v, "season", 1) == se && ep_aired(v) <= now) { if (!fl[k]) return 0; n++; } k++; } return n > 1; }
+int lib_again_start(const Item *it, const cJSON *videos, char *vid, size_t cap) {
+  cJSON *l = lib_get(it->id); const cJSON *f = again_first(videos, (double)time(NULL) * 1000), *s = js_obj(l, "state"); if (!l || !f) return 0; copy_str(vid, cap, js_str(f, "id", "")); AgainPlace w; memset(&w, 0, sizeof w);
+  w.off = js_num(s, "timeOffset", 0); if (w.off > 0) { copy_str(w.vid, sizeof w.vid, js_str(s, "video_id", "")); w.dur = js_num(s, "duration", 0); } /* (a place at 0 is no place) */
+  again_start(it->id, &w); place_wait(l, vid); fprintf(stderr, "[again] from the beginning, the marks kept\n"); return 1; }
+void lib_again_stop(const char *id) {
+  AgainPlace w; cJSON *l = lib_get(id); if (!again_stop(id, &w) || !l) return; if (w.vid[0]) lib_set_progress(id, NULL, w.vid, w.off, w.dur, 1); else place_drop(l); fprintf(stderr, "[again] stopped: back to where it was\n"); }
+int lib_again_seen(const char *id, const cJSON *videos, const char *vid) {
+  if (!again_on(id)) return 0; cJSON *own = NULL; if (!videos || !cJSON_GetArraySize(videos)) videos = videos_cached(id, &own); int over = 0;
+  if (videos) { again_mark(id, videos, vid, 1); over = again_last(videos, vid, (double)time(NULL) * 1000); if (over) { again_stop(id, NULL); fprintf(stderr, "[again] over: seen from beginning to end\n"); } } cJSON_Delete(own); return over; }
+/* an episode marked by hand while its series is watched again: this time's marks alone, the library's and Trakt's as they are */
+static int again_hand(const Item *it, const cJSON *videos, int on) {
+  if (!again_on(it->id)) return 0; if (!ep_item(it)) { again_stop(it->id, NULL); return 0; } /* (the whole show marked: over) */
+  cJSON *own = NULL, *l = lib_get(it->id); if (!videos || !cJSON_GetArraySize(videos)) videos = videos_cached(it->id, &own); int k = videos && l ? ep_index(videos, it->videoId) : -1, mine = k >= 0 && !ep_special(cJSON_GetArrayItem(videos, k)); char nv[80] = "";
+  if (mine) { if (!on) again_mark(it->id, videos, it->videoId, 0), place_wait(l, it->videoId); else if (!lib_again_seen(it->id, videos, it->videoId) && again_place(videos, it->videoId, nv, sizeof nv)) place_wait(l, nv); else place_drop(l); }
+  cJSON_Delete(own); return mine; }
+void lib_set_watched(const Item *it, const cJSON *videos, int on) { if (again_hand(it, videos, on)) return; set_watched(it, videos, on); trakt_hand(it, videos, on); } /* (by hand) */
 void lib_episode_watched(const Item *it, const cJSON *videos) { set_watched(it, videos, 1); } /* (the player, at the end: Trakt hears it from the scrobble, never twice) */
 void lib_toggle_watched(const Item *it, const cJSON *videos) { /* the direction read from the same episode list the mark uses */
   cJSON *l = lib_get(it->id); int w;

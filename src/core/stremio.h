@@ -101,7 +101,13 @@ int  lib_series_watched(const cJSON *lit, const cJSON *videos);
 void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, int n, int on);
 void lib_set_movie_watched(cJSON *lit, int on);
 #define WATCH_MAX 4096 /* the episodes a series' watched marks cover (One Piece is past 1100) */
-void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags);  /* flags[i] per videos[i], WATCH_MAX at most */
+void lib_ep_watched_map(const cJSON *lit, const cJSON *videos, int *outFlags);  /* flags[i] per videos[i], WATCH_MAX at most; a series being watched again: what was seen this time */
+void lib_ep_known_map(const cJSON *lit, const cJSON *videos, int *outFlags);    /* the same, ever seen (nothing of it is a spoiler) */
+/* a series watched again from its first episode, its marks kept (core/again.h) */
+int  lib_again_can(const Item *it, const cJSON *videos);                         /* its first season seen whole, and none on already */
+int  lib_again_start(const Item *it, const cJSON *videos, char *vid, size_t cap); /* vid: the episode to begin with; 0 none */
+void lib_again_stop(const char *id);                                             /* back to where it was */
+int  lib_again_seen(const char *id, const cJSON *videos, const char *vid);       /* an episode watched to its end; 1: that was the last one, it is over */
 int  lib_ep_rank(const cJSON *videos, const char *vid, int *season); /* its place in (season, episode) order, -1 unknown */
 int  lib_unwatch_after(cJSON *lit, const cJSON *videos, const char *vid); /* the episodes after it unwatched (specials kept); how many */
 int  lib_mark_through(cJSON *lit, const cJSON *videos, const char *vid); /* vid and every aired episode before it watched (specials kept); how many */

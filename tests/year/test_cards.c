@@ -1,0 +1,27 @@
+/* tests/year: the year's card, in every language that has its words and right to left: what the remote does on it, and
+   that its words stay inside. Given a folder, it writes it there */
+#include "svg.h"
+#include "words.h"
+#include "core/yearlog.h"
+#include <math.h>
+#include <time.h>
+static int fails, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { if (++fails < 40) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } } while (0)
+static int lg; const char *T(const char *k) { for (int i = 0; i < NKEYS; i++) if (!strcmp(KEYS[i], k)) return WORDS[lg][i]; CHECK(0, "no words for %s", k); return k; }
+const char *T1(const char *en, const char *k, const char *v) { static char b[4][300]; static int q; q = (q + 1) & 3; char f[40]; snprintf(f, sizeof f, "{%s}", k); const char *t = T(en), *p = strstr(t, f); if (!p) { CHECK(0, "%s", t); return t; } snprintf(b[q], 300, "%.*s%s%s", (int)(p - t), t, v, p + strlen(f)); return b[q]; }
+void gfx_shadow(float x, float y, float w, float h, float r, float b, uint32_t c) { (void)x; (void)y; (void)w; (void)h; (void)r; (void)b; (void)c; }
+void gfx_rrect_v(float x, float y, float w, float h, float r, uint32_t a, uint32_t b) { static int id; id++; out("<linearGradient id=\"v%d\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"%s\"/>", id, "#000"); out("<stop offset=\"1\" stop-color=\"#000\"/></linearGradient>"); (void)b; gfx_rrect(x, y, w, h, r, col_alpha(a, 0.3f)); }
+int text_wrap_count(const char *s, float mw, int max, int px, int wt, float tr) { int n = (int)ceilf(text_width(s, px, wt, tr) / mw * 1.06f); return n < 1 ? 1 : n > max ? max : n; }
+static int cut; int text_draw_wrapped(const char *s, float x, float y, float mw, int max, int px, int wt, uint32_t c, float tr, int al, float lh) { int n = text_wrap_count(s, mw, max, px, wt, tr); if (text_width(s, px, wt, tr) > mw * max) cut++; if (al == ALIGN_START) al = rtlOn ? ALIGN_RIGHT : ALIGN_LEFT; const char *p = s;
+  for (int i = 0; i < n; i++) { char b[400]; size_t k = 0, sp = 0; while (p[k] && k < 390) { b[k] = p[k]; b[k + 1] = 0; if (p[k] == ' ') sp = k; if (cw_of(b, px, wt) > mw && sp) { k = sp; break; } k++; } if (i == n - 1) { snprintf(b, sizeof b, "%s", p); k = strlen(p); } else b[k] = 0; text_draw(b, x, y + i * lh, px, wt, c, 0, mw, al); p += k; while (*p == ' ') p++; } return n; }
+/* what is kept */
+static int have[2]; static YearSum YS; int yearlog_sum(int y, YearSum *o) { time_t t = time(NULL); struct tm m; localtime_r(&t, &m); int i = m.tm_year + 1900 - y; if (i < 0 || i > 1 || !have[i]) { memset(o, 0, sizeof *o); o->year = y; return 0; } *o = YS; o->year = y; return 1; }
+#include "screens/yearcard.c"
+static const char *dir; static char path_[400]; static const char *path(const char *n) { snprintf(path_, sizeof path_, "%s/%s-%s%s.svg", dir ? dir : "", n, LG[lg], rtlOn ? "-rtl" : ""); return dir ? path_ : NULL; }
+static void inside(const char *what, float x0, float x1, float y0, float y1) { int nt = 0; CHECK(!noff && !ncl, "%s: what it pushed", what); CHECK(!cut, "%s %s: words cut", what, LG[lg]); cut = 0; for (int i = 0; i < nbox; i++) if (box[i].what == 't') { nt++; CHECK(box[i].x >= x0 - 1 && box[i].x + box[i].w <= x1 + 1 && box[i].y >= y0 && box[i].y + box[i].h <= y1, "%s %s%s: words out (%.0f+%.0f, %.0f+%.0f)", what, LG[lg], rtlOn ? " rtl" : "", box[i].x, box[i].w, box[i].y, box[i].h); } CHECK(nt > 1, "%s: nothing written", what); }
+static void yshow(const char *n) { for (int i = 0; i < 60; i++) yearScreen.tick(1 / 60.0f); svg_open(path(n)); yearScreen.draw(); svg_close(); inside(n, 200, 1720, 110, 970); }
+static void t_year(void) {
+  have[0] = have[1] = 0; yearcard_open(); yshow("year-none"); nudged = 0; yearScreen.key(K_LEFT); CHECK(nudged == 1, "no year before"); yearScreen.key(K_BACK); CHECK(!app_overlay, "closed");
+  memset(&YS, 0, sizeof YS); for (int i = 0; i < 12; i++) { YS.month[i] = (i * 7 % 12) * 5400; YS.secs += YS.month[i]; } YS.films = 128; YS.eps = 1046; YS.series = 12; YS.ng = 4; YS.na = 5; YS.nt = 3; static const char *const G[4] = { "Drama", "Comedy", "Animation", "Adventure" }; for (int i = 0; i < 4; i++) { snprintf(YS.g[i].name, 96, "%s", G[i]); YS.g[i].s = 90000 - i * 20000; } for (int i = 0; i < 5; i++) { snprintf(YS.a[i].name, 96, i == 1 ? "Un Nome Davvero Lunghissimo Che Non Finisce" : "Anna Bianchi"); YS.a[i].s = 50000 - i * 9000; } for (int i = 0; i < 3; i++) { snprintf(YS.t[i].name, 96, i ? "Il Signore degli Anelli: La Compagnia dell'Anello" : "La serie"); YS.t[i].s = 80000 - i * 30000; }
+  struct tm m; memset(&m, 0, sizeof m); m.tm_year = 127; m.tm_mon = 2; m.tm_mday = 5; m.tm_hour = 12; YS.from = mktime(&m); have[0] = have[1] = 1; yearcard_open(); yshow("year"); int y = Y.year; yearScreen.key(K_LEFT); CHECK(Y.year == y - 1, "the year before"); yshow("year-before"); nudged = 0; yearScreen.key(K_LEFT); CHECK(Y.year == y - 1 && nudged == 1, "and no further"); yearScreen.key(K_RIGHT); CHECK(Y.year == y, "back to this one"); yearScreen.key(K_BACK); YS.secs = 1500; yearcard_open(); CHECK(Y.s.secs == 1500, "read again when opened"); yshow("year-little"); yearScreen.key(K_OK); CHECK(!app_overlay, "closed"); }
+int main(int argc, char **argv) { dir = argc > 1 && argv[1][0] ? argv[1] : NULL; for (lg = 0; lg < NLG; lg++) for (rtlOn = 0; rtlOn < 2; rtlOn++) { const char *d = dir; if (strcmp(LG[lg], "it") || rtlOn) { if (!(rtlOn && !lg)) dir = NULL; } t_year(); dir = d; } printf("%d checks, %d failed\n", checks, fails); return fails != 0; }

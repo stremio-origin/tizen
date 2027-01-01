@@ -45,6 +45,7 @@
 #include "core/parental.h"
 #include "ui/glass.h"
 #include "core/rating.h"
+#include "core/yearlog.h"
 #include "core/hproxy.h"
 #include "core/crashrep.h"
 #include "core/mp4chap.h"
@@ -467,6 +468,7 @@ static void mark_watched(void) {
   if (episodic() && P.videos && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, P.videos); } /* it and the aired ones before it; the show's place on to the next (a special: itself) */
   else if (!strcmp(P.type, "series") && P.vid[0] && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, NULL); } /* its episode list not here yet: from the cached one (never as a film) */
   else lib_set_movie_watched(l, 1);
+  if (!strcmp(P.type, "movie") || !strcmp(P.type, "series")) { time_t t = time(NULL); int ser = P.type[0] == 's'; yearlog_done(!ser, t); if (ser && P.videos && P.season != 0 && !P.next.has) { const cJSON *m = sb_meta_cached(P.type, P.id); const char *y = strstr(js_str(m, "releaseInfo", ""), "\xe2\x80\x93"); if (!strcasecmp(js_str(m, "status", ""), "ended") || (y && y[3] >= '0' && y[3] <= '9')) yearlog_series(P.id, t); } } /* (its last episode, the series over: finished) */
   fprintf(stderr, "[lib] watched (%s)\n", P.ended ? "the end" : "the credits");
 }
 static char resumeMsg[80];
@@ -2741,8 +2743,15 @@ void player_away(int behind) {
   if (!behind) { if (awayHold && P.open && !P.closing && paused()) show_osd(1); awayHold = 0; return; }
   if (!P.open || P.closing) return;
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
+/* ---- the time watched: this person's year (core/yearlog.h). Only while the picture moves; trailers never ---- */
+static struct { double s, last; char type[16], id[SB_ID], name[256]; } WT;
+static void time_keep(void) { if (WT.s < 1) return; yearlog_watch(WT.id, WT.name, sb_meta_cached(WT.type, WT.id), time(NULL), WT.s); WT.s = 0; }
+static void time_tick(void) {
+  double now = now_(), dt = now - WT.last; WT.last = now; if (!P.open || P.closing || P.isTrailer || no_lib()) { time_keep(); return; }
+  if (strcmp(WT.id, P.id)) { time_keep(); snprintf(WT.type, sizeof WT.type, "%s", P.type); snprintf(WT.id, sizeof WT.id, "%s", P.id); } if (!WT.name[0] || strcmp(WT.name, P.name)) snprintf(WT.name, sizeof WT.name, "%s", P.name);
+  if (P.live && !paused() && video_state() == VID_PLAYING && dt > 0 && dt < 2) { WT.s += dt; if (WT.s >= 30) time_keep(); } }
 void player_tick(float dt) {
-  speed_tick(); taste_watch_tick(dt);
+  speed_tick(); taste_watch_tick(dt); time_tick();
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
   status_tick(); pw_tick(); ps_tick(); if (getenv("SB_PREV_LOG")) sp_dev_log(); { static double npAt; if (now_() - npAt > 1) { npAt = now_(); np_tick(); } }

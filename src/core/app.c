@@ -1,4 +1,5 @@
 #include "core/app.h"
+#include "screens/nightcard.h"
 #include "core/away.h"
 #include "core/traktwatch.h"
 #include "core/taste.h"
@@ -51,10 +52,10 @@
 Scr SCR = SCR_HOME;
 Screen *screens[SCR_N];
 Screen *app_overlay;
-static Screen *seenOv[8]; static int nseenOv; /* overlays that have shown: drawn and ticked while they close */
-static Screen *ovOpener[8], *lastOv; /* what each was opened over: one closing back onto it stays above it till gone (a sheet held open over All channels, which is full screen) */
+static Screen *seenOv[16]; static int nseenOv; /* overlays that have shown: drawn and ticked while they close */
+static Screen *ovOpener[16], *lastOv; /* what each was opened over: one closing back onto it stays above it till gone (a sheet held open over All channels, which is full screen) */
 static int ov_idx(Screen *s) { for (int k = 0; k < nseenOv; k++) if (seenOv[k] == s) return k; return -1; }
-void app_overlay_keep(Screen *s) { for (int k = 0; k < nseenOv; k++) if (seenOv[k] == s) return; if (nseenOv < 8) seenOv[nseenOv++] = s; } /* drawn and ticked from now on, shown or not */
+void app_overlay_keep(Screen *s) { for (int k = 0; k < nseenOv; k++) if (seenOv[k] == s) return; if (nseenOv < 16) seenOv[nseenOv++] = s; } /* drawn and ticked from now on, shown or not */
 int app_splash_done;
 int app_launch_cast; /* the app was opened by a phone to play something (launch params "cast":1, Android TV ?cast=1) */
 char app_dev_play[1024], app_dev_title[160]; /* development builds only (not made by tools/release.sh): launch params "devPlay" (an http(s) address) and "devTitle", played as SB_PLAY is, through the TV's own launcher so it is on screen */
@@ -912,6 +913,7 @@ void app_open_external(const char *url, const char *name) {
 }
 void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
 void app_open_item(const Item *it) {
+  if (it->night) { nightcard_open(NULL); return; }
   if (live_type(it->type)) { /* a channel: straight to a stream that sends a picture (All channels: its page) */
     if (!strcmp(it->id, LIVE_ALL_ID)) { hub_open(0, NULL); return; } /* the live hub */
     const Item *row = NULL; int n = (SCR == SCR_HOME || SCR == SCR_DISC) ? board_row_items(it->id, &row) : 0; live_start(it, row, n, 0); return; }
@@ -928,7 +930,8 @@ void app_open_item(const Item *it) {
    the card changes or the player closes (the kept stream's check is not for every frame) */
 int app_ok_plays(const Item *it) {
   static char kid[SB_ID * 2 + 8]; static int last, po = -1; char k[sizeof kid]; int p = player_open();
-  snprintf(k, sizeof k, "%s|%s|%d|%d", it->id, it->videoId, it->cw, best_on()); if (!strcmp(k, kid) && p == po) return last; snprintf(kid, sizeof kid, "%s", k); po = p;
+  snprintf(k, sizeof k, "%s|%s|%d|%d", it->id, it->videoId, it->cw + 2 * it->night, best_on()); if (!strcmp(k, kid) && p == po) return last; snprintf(kid, sizeof kid, "%s", k); po = p;
+  if (it->night) return last = 0;
   if (live_type(it->type)) return last = strcmp(it->id, LIVE_ALL_ID) != 0;
   if (!it->cw) return last = 0;
   Stream st; if (sb_resume_stream(it->id, it->videoId, &st)) return last = 1;
@@ -938,7 +941,7 @@ int app_ok_plays(const Item *it) {
    knows the episode), and holding OK opens the title's page, not its menu. Channels as always. Discover's For you
    shelf too (its unit shows the Play pill) */
 int play_home_on(void);
-static int home_title(const Item *it) { return (SCR == SCR_HOME || (SCR == SCR_DISC && board_shelf_card())) && play_home_on() && !live_type(it->type) && strcmp(it->id, LIVE_ALL_ID); }
+static int home_title(const Item *it) { return (SCR == SCR_HOME || (SCR == SCR_DISC && board_shelf_card())) && play_home_on() && !it->night && !live_type(it->type) && strcmp(it->id, LIVE_ALL_ID); }
 static int home_play_key(const Item *it) {
   if (!home_title(it)) return 0;
   if (SCR == SCR_DISC) taste_row_opened(it->id); /* (a For you pick played straight from its shelf) */
@@ -1170,7 +1173,7 @@ void app_tick(float dt) {
   if (screens[SCR] && screens[SCR]->tick) screens[SCR]->tick(dt);
   /* every overlay that has shown keeps ticking after it lets go (its closing motion plays out, and its state settles:
      frozen half-closed, the next opening was taken for a reopening mid-close and skipped its entrance) */
-  if (app_overlay) { int k = 0; for (; k < nseenOv; k++) if (seenOv[k] == app_overlay) break; if (k == nseenOv && nseenOv < 8) seenOv[nseenOv++] = app_overlay; }
+  if (app_overlay) { int k = 0; for (; k < nseenOv; k++) if (seenOv[k] == app_overlay) break; if (k == nseenOv && nseenOv < 16) seenOv[nseenOv++] = app_overlay; }
   if (app_overlay != lastOv) { int k = app_overlay ? ov_idx(app_overlay) : -1, w = lastOv ? ov_idx(lastOv) : -1; if (k >= 0 && !(w >= 0 && ovOpener[w] == app_overlay)) ovOpener[k] = lastOv; /* (coming back to it: it keeps what it was opened over) */ lastOv = app_overlay; }
   for (int k = 0; k < nseenOv; k++) if (seenOv[k] != app_overlay && seenOv[k]->tick) seenOv[k]->tick(dt);
   if (app_overlay && app_overlay->tick) app_overlay->tick(dt);

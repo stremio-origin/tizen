@@ -59,6 +59,7 @@ void player_cast_ident(char *type, int tc, char *id, int ic, char *vid, int vc);
 char *player_cast_tracks(void);                               /* the subtitles and audio as a "tracks" message (malloc'd), NULL when nothing plays */
 void player_cast_track(const char *kind, const char *id, int ms); /* "sub" id|"off", "audio" id, "subdelay" ms: as a pick in the trays */   /* a film open, its picture up and paused */
 void player_title_hint(const Item *it);
+struct NightItem_; void player_night(const struct NightItem_ *x); /* one of tonight's list (core/tonight.h) */
 void player_quiet_next(void);
 void player_adopt_next(const char *src, float x, float y, float w, float h, float radius); /* the next play is the preview playing in that box: taken as it plays, grown to the screen */
 int player_page_morphing(void); /* a preview growing to the screen or back into its box: the page under it is still, drawn once */

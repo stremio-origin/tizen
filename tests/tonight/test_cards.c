@@ -1,0 +1,35 @@
+/* tests/tonight: the night's card (src/screens/nightcard.c) in every language that has its words and right to left: what
+   the remote does, and that the words stay inside. Given a folder, it is written there as SVG */
+#include "svg.h"
+#include "words.h"
+#include "core/stremio.h"
+#include "core/tonight.h"
+#include <math.h>
+#include <time.h>
+static int fails, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { if (++fails < 40) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } } while (0)
+static int lg; const char *T(const char *k) { for (int i = 0; i < NKEYS; i++) if (!strcmp(KEYS[i], k)) return WORDS[lg][i]; CHECK(0, "no words for %s", k); return k; }
+const char *T1(const char *en, const char *k, const char *v) { static char b[4][300]; static int q; q = (q + 1) & 3; char f[40]; snprintf(f, sizeof f, "{%s}", k); const char *t = T(en), *p = strstr(t, f); if (!p) { CHECK(0, "%s", t); return t; } snprintf(b[q], 300, "%.*s%s%s", (int)(p - t), t, v, p + strlen(f)); return b[q]; }
+void gfx_shadow(float x, float y, float w, float h, float r, float b, uint32_t c) { (void)x; (void)y; (void)w; (void)h; (void)r; (void)b; (void)c; }
+int app_mirror_key(int k) { return !rtlOn ? k : k == K_LEFT ? K_RIGHT : k == K_RIGHT ? K_LEFT : k; }
+static char said[200]; void toast(const char *m, int ms, const char *k) { (void)ms; (void)k; snprintf(said, sizeof said, "%s", m); } static int refreshed; void app_refresh_boards(void) { refreshed++; }
+void sb_fmt_runtime(int m, char *o, size_t c) { if (m / 60) snprintf(o, c, m % 60 ? "%dh %dmin" : "%dh", m / 60, m % 60); else snprintf(o, c, "%dmin", m); }
+/* the list */
+static NightItem NI[TONIGHT_MAX]; static int nn, room = 1; static char played[SB_VID];
+int tonight_n(void) { return nn; } int tonight_at(int i, NightItem *o) { if (i < 0 || i >= nn) { memset(o, 0, sizeof *o); return 0; } *o = NI[i]; return 1; } int tonight_tick(double n) { (void)n; return 0; }
+int tonight_add(const Item *it) { if (!room) return -1; memset(&NI[nn], 0, sizeof NI[0]); snprintf(NI[nn].id, SB_ID, "%s", it->id); snprintf(NI[nn].vid, SB_VID, "%s", it->id); snprintf(NI[nn].type, 16, "%s", it->type); snprintf(NI[nn].name, 256, "%s", it->name); NI[nn].min = 100; return nn++; }
+void tonight_remove(int i) { memmove(&NI[i], &NI[i + 1], sizeof NI[0] * (size_t)(nn - i - 1)); nn--; } void tonight_move(int i, int to) { NightItem t = NI[i]; NI[i] = NI[to]; NI[to] = t; }
+int tonight_minutes(int i) { return NI[i].min; } time_t tonight_start(int i, time_t now) { for (int k = 0; k < i; k++) now += NI[k].min * 60; return now; } void tonight_hm(time_t t, char *o, size_t c) { struct tm m; localtime_r(&t, &m); snprintf(o, c, "%02d:%02d", m.tm_hour, m.tm_min); }
+void player_night(const NightItem *x) { snprintf(played, sizeof played, "%s", x->vid); }
+#include "screens/nightcard.c"
+static const char *dir; static char path_[400]; static const char *path(const char *n) { snprintf(path_, sizeof path_, "%s/tonight-%s-%s%s.svg", dir ? dir : "", n, LG[lg], rtlOn ? "-rtl" : ""); return dir ? path_ : NULL; }
+static void inside(const char *what, float x0, float x1, float y0, float y1) { int nt = 0; CHECK(!noff && !ncl, "%s: what it pushed", what); for (int i = 0; i < nbox; i++) if (box[i].what == 't') { nt++; CHECK(box[i].x >= x0 - 1 && box[i].x + box[i].w <= x1 + 1 && box[i].y >= y0 && box[i].y + box[i].h <= y1, "%s %s%s: words out (%.0f+%.0f, %.0f+%.0f)", what, LG[lg], rtlOn ? " rtl" : "", box[i].x, box[i].w, box[i].y, box[i].h); } CHECK(nt > 0, "%s: words", what); }
+static void nshow(const char *n) { for (int i = 0; i < 60; i++) nightScreen.tick(1 / 60.0f); svg_open(path(n)); nightScreen.draw(); svg_close(); inside(n, 430, 1490, 20, 1060);
+  for (int i = 0; i < nbox; i++) for (int j = i + 1; j < nbox; j++) if (box[i].what == 't' && box[j].what == 't' && fabsf(box[i].y - box[j].y) < 12) CHECK(box[i].x + box[i].w <= box[j].x + 1 || box[j].x + box[j].w <= box[i].x + 1, "%s %s%s: one over the other at %.0f", n, LG[lg], rtlOn ? " rtl" : "", box[i].y); }
+static void t_night(void) {
+  int to = K_RIGHT, from = K_LEFT; static const struct { const char *t, *n, *se; int m; } L[] = { { "movie", "Heat - La sfida", "", 170 }, { "series", "Il trono di spade", "S1 \xc2\xb7 E4", 56 }, { "movie", "Il signore degli anelli - La compagnia dell'anello, versione estesa", "", 228 }, { "series", "Un titolo di una serie lungo quanto se ne trovano, e oltre ancora", "S12 \xc2\xb7 E104", 24 }, { "movie", "Up", "", 96 }, { "movie", "Dune", "", 155 }, { "movie", "Arrival", "", 116 }, { "series", "Dark", "S1 \xc2\xb7 E1", 51 } };
+  nn = 0; room = 0; said[0] = 0; Item it; memset(&it, 0, sizeof it); snprintf(it.id, sizeof it.id, "tt1"); snprintf(it.type, sizeof it.type, "movie"); snprintf(it.name, sizeof it.name, "Heat"); nightcard_open(&it); CHECK(!app_overlay && said[0], "nothing to show: said"); room = 1; refreshed = 0; nightcard_open(&it); CHECK(app_overlay == &nightScreen && nn == 1 && C.f == 1, "its title in, on Start now"); nshow("night-one"); nightScreen.key(K_BACK); CHECK(!app_overlay && refreshed == 1, "Back: Home's row made again");
+  nn = 8; for (int i = 0; i < 8; i++) { memset(&NI[i], 0, sizeof NI[0]); snprintf(NI[i].type, 16, "%s", L[i].t); snprintf(NI[i].name, 256, "%s", L[i].n); snprintf(NI[i].se, 32, "%s", L[i].se); snprintf(NI[i].vid, SB_VID, "v%d", i); NI[i].min = L[i].m; }
+  refreshed = 0; nightcard_open(NULL); nshow("night"); for (int i = 0; i < 5; i++) nightScreen.key(K_UP); CHECK(C.f == 3, "up"); nshow("night-row"); nightScreen.key(to); CHECK(C.bin, "its bin"); nshow("night-bin"); nightScreen.key(from); CHECK(!C.bin, "back"); nightScreen.key(K_OK); CHECK(C.held, "picked up"); nightScreen.key(K_UP); CHECK(C.f == 2 && !strcmp(NI[2].vid, "v3"), "moved"); nshow("night-move"); nudged = 0; for (int i = 0; i < 3; i++) nightScreen.key(K_UP); CHECK(C.f == 0 && nudged == 1, "the first"); nightScreen.key(to); CHECK(!C.bin, "held: only up and down"); nightScreen.key(K_BACK); CHECK(!C.held && C.on, "put down"); nightScreen.key(to); nightScreen.key(K_OK); CHECK(nn == 7 && strcmp(NI[0].vid, "v3") && C.on && !C.bin, "taken out");
+  for (int i = 0; i < 9; i++) nightScreen.key(K_DOWN); CHECK(C.f == 7, "Start now"); nudged = 0; nightScreen.key(to); CHECK(nudged == 1 && !C.bin, "no bin there"); played[0] = 0; nightScreen.key(K_OK); CHECK(!C.on && !app_overlay && !strcmp(played, "v0") && refreshed == 1, "the first plays: %s", played); nightcard_open(NULL); NI[0].vid[0] = 0; played[0] = 0; nightScreen.key(K_PLAYPAUSE); CHECK(C.on && !played[0], "its episode not known yet: waits"); nn = 1; C.f = 0; nightScreen.key(to); nightScreen.key(K_OK); CHECK(!nn && !C.on, "the last one out: closed"); for (int i = 0; i < 60; i++) nightScreen.tick(1 / 60.0f); nbox = 0; nightScreen.draw(); CHECK(!nbox, "gone"); }
+int main(int argc, char **argv) { dir = argc > 1 && argv[1][0] ? argv[1] : NULL; for (lg = 0; lg < NLG; lg++) for (rtlOn = 0; rtlOn < 2; rtlOn++) { const char *d = dir; if ((strcmp(LG[lg], "it") || rtlOn) && !(rtlOn && !lg)) dir = NULL; t_night(); dir = d; } printf("%d checks, %d failed\n", checks, fails); return fails != 0; }

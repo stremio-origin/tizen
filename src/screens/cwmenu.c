@@ -32,19 +32,22 @@
 #include <string.h>
 #include "core/hit.h"
 #include "core/taste.h"
+#include "core/tonight.h"
+#include "screens/nightcard.h"
 
 #define CW 640.0f
 #define PX 36.0f
-#define IH 64.0f    /* an option, and 4 between them */
-enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_DISMISS, A_PIN, A_FORGET, A_CHSTREAMS, A_EDITHOME, A_MARK };
+static float optH = 64;
+#define IH optH     /* an option, and 4 between them (a little less when there are many) */
+enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_DISMISS, A_PIN, A_FORGET, A_CHSTREAMS, A_EDITHOME, A_MARK, A_NIGHT };
 static struct {
-  int open, closing, idx, n; int acts[12]; char labels[12][96]; const char *icons[12]; int mk; /* mk: the mark under the focus on the marks' row (0 Love, 1 Like, 2 Not for me) */ Item it; char kind[32], sub[400];
+  int open, closing, idx, n; int acts[14]; char labels[14][96]; const char *icons[14]; int mk; /* mk: the mark under the focus on the marks' row (0 Love, 1 Like, 2 Not for me) */ Item it; char kind[32], sub[400];
   Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out, grow; double openAt; SGlass glass; FPill pill; Nudge nudge; float h, titleLines;
   float from[5]; /* the card that was held, as it sat on screen: Reviews grows out of it */
   Screen *under; /* the overlay it opened over (All channels): it has the keys again when the menu closes */
 } M;
 static void close(void) { if (!M.open) return; M.open = 0; M.closing = 1; app_occluder_drop(); if (app_overlay) app_overlay = M.under; M.under = NULL; tween_set(&M.out, M.op.v); tween_to(&M.out, 0, 0.18f, EASE_IN_OUT); tween_to(&M.x, 28, 0.2f, EASE_CSS_EASEOUT); }
-static void add(int a, const char *icon, const char *label) { if (M.n >= 12) return; M.acts[M.n] = a; M.icons[M.n] = icon; snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label); M.n++; }
+static void add(int a, const char *icon, const char *label) { if (M.n >= 14) return; M.acts[M.n] = a; M.icons[M.n] = icon; snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label); M.n++; }
 static void on_meta_toggle(cJSON *m, void *ud) { (void)ud; Item it = M.it; lib_toggle_watched(&it, js_arr(m, "videos")); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_refresh_watched(); }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
@@ -148,6 +151,7 @@ static void act(int a) {
     case A_DETAILS: { close(); DetailParams p; memset(&p, 0, sizeof p); p.it = it; app_go(SCR_DETAIL, &p, 0); break; }
     case A_WATCHED: { int was = lib_is_marked_watched(&it); sound_play(SND_TOGGLE); if (was) fx_start(4, "eyeOff", T("Marked as unwatched")); else { fx_start(3, "check", T("Marked as watched")); card_mark_pop(it.id); } } close(); if (!strcmp(it.type, "series")) { cJSON *m = sb_meta_cached(it.type, it.id); if (m) on_meta_toggle(m, NULL); else sb_meta(it.type, it.id, on_meta_toggle, NULL); } else on_meta_toggle(NULL, NULL); break;
     case A_EDITHOME: close(); homeedit_open(); break;
+    case A_NIGHT: close(); nightcard_open(&it); break;
     case A_DISMISS: sound_play(SND_TOGGLE); close(); if (it.cw) { notify_cw_dismiss(&it); tw_play_drop(it.id); } else notify_up_dismiss(&it); /* (Trakt's pause of it: deleted there too) */ app_refresh_boards(); break; /* (the card fades where it stood, the rest glide over) */
     case A_PIN: { int on = !live_pinned(it.id); sound_play(SND_TOGGLE); live_pin(&it, on); fx_start(on ? 1 : 2, on ? "star" : "minus", T(on ? "Added to favorites" : "Removed from favorites")); close(); board_invalidate(); board_rebuild(); break; }
     case A_FORGET: sound_play(SND_TOGGLE); live_forget(it.id); fx_start(2, "minus", T("Removed from Live now")); close(); board_invalidate(); board_rebuild(); break;
@@ -240,7 +244,7 @@ void cwmenu_picture(const Item *it, float sel, float press, int inLib, float a) 
   add(A_WATCHED, "eye", T("Mark as watched")); add(A_TRAILER, "trailer", T("Trailer")); add(A_SIMILAR, "similar", T(SB_TASTE_MORE ? "More like this" : "Watch something similar")); add(A_REVIEWS, "reviews", T("Reviews"));
   if (home_edit_available()) add(A_EDITHOME, "pf_edit", T(home_rows_only() ? "Arrange rows" : "Home Studio"));
   if (M.idx >= M.n) M.idx = M.n - 1; if (sel > M.n - 1) sel = (float)(M.n - 1);
-  M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f); if (M.titleLines < 1) M.titleLines = 1; M.h = items_y() + M.n * (IH + 4) + 30;
+  M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f); if (M.titleLines < 1) M.titleLines = 1; optH = 64; M.h = items_y() + M.n * (IH + 4) + 30;
   tween_set(&M.op, a); tween_set(&M.grow, 1); M.openAt = now - 5;
   qt_set(&M.pill.x, 0); qt_set(&M.pill.y, sel * (IH + 4)); qt_set(&M.pill.w, CW - 2 * PX); qt_set(&M.pill.h, IH); M.pill.shown = 1; tween_set(&M.pill.a, 1);
   if (press > 0.001f) { M.pill.pressing = 1; M.pill.pt = 0.09f * (press < 1 ? press : 1); }
@@ -272,6 +276,7 @@ void cwmenu_show(const Item *it) {
   if (it->ep) add(A_STREAMS, "play", T("Streams")); else add(A_PLAY, "play", T(it->cw ? "Resume" : "Play"));
   Uint32 tm0 = SDL_GetTicks(); CwInfo ci; if (lib_cw_info(it, &ci) && (!it->ep || !strcmp(ci.vid, it->videoId))) add(A_RESTART, "restart", T("Watch from the beginning"));
   { int inL = lib_has(it->id); add(A_LIB, inL ? "minus" : "plus", T(inL ? "Remove from Library" : "Add to Library")); } /* (among the first) */
+  if (!it->ep && (!strcmp(it->type, "movie") || !strcmp(it->type, "series"))) add(A_NIGHT, "tm_none", T(tonight_has(it->id) && strcmp(it->type, "series") ? "Tonight's list" : "Add to tonight")); /* (core/tonight.h) */
   if (!it->ep) add(A_DETAILS, "info", T("Details"));
   int canMark = 1; /* (a film, an episode, or a whole show: every aired episode) */
   if (canMark) { int w = lib_is_marked_watched(it); add(A_WATCHED, w ? "eyeOff" : "eye", T(w ? "Mark as unwatched" : "Mark as watched")); }
@@ -284,7 +289,7 @@ void cwmenu_show(const Item *it) {
   if (getenv("SB_SLOWLOG")) fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
 laid:
   M.titleLines = (float)text_wrap_count(it->name, CW - 2 * PX, 2, 38, 700, -0.5f); if (M.titleLines < 1) M.titleLines = 1;
-  M.h = items_y() + M.n * (IH + 4) + 30; /* as tall as its options */
+  optH = fminf(64, (1040 - 30 - items_y()) / (M.n ? M.n : 1) - 4); M.h = items_y() + M.n * (IH + 4) + 30; /* as tall as its options */
   /* from closed: it slides in once with its glass baked (the card's own part of the page); reopened mid-close: it turns back */
   if (cur < 0.01f) { tween_set(&M.op, 0); tween_set(&M.x, 40); tween_set(&M.grow, 0); fpill_snap(&M.pill); Uint32 b0 = SDL_GetTicks(); sglass_bake(&M.glass, card_x(), SB_H / 2 - M.h / 2, CW, M.h); M.openAt = app_now() + (SDL_GetTicks() - b0) / 1000.0 + 0.016; } /* the options start once the glass is made */
   else { tween_set(&M.op, cur); M.openAt = app_now() - 1; }

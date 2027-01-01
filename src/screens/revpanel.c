@@ -24,6 +24,7 @@
 #include "ui/sound.h"
 #include <stdio.h>
 #include <time.h>
+#include "screens/nightcard.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -50,7 +51,7 @@
 #define RING_ROW (22 + RING_D + 6 + 32 + 24) /* the scores under the synopsis: the gap, a ring each, its score, its name */
 #define LOGO_W 400.0f
 #define LOGO_H 120.0f
-enum { O_PLAY, O_STREAMS, O_WATCHED, O_TRAILER, O_LIB };
+enum { O_PLAY, O_STREAMS, O_WATCHED, O_TRAILER, O_LIB, O_NIGHT };
 typedef struct { int kind; QT x; Tween la; int f; double fAt; } Opt;
 static struct {
   int open, closing, page; Item it, it_ep; /* it_ep: as given (an episode keeps its video id) */ /* page: risen from the foot of the title page (Down), not grown out of a button */ int season, episode, stackSeason, sel; /* sel: 0 the show, 1 the season (the switch) */
@@ -98,6 +99,7 @@ static void opt_label(int kind, char *out, size_t cap, const char **icon) {
     case O_PLAY: { cJSON *lb = lib_get(R.it.id); int rs = R.it.cw || js_num(js_obj(lb, "state"), "timeOffset", 0) > 60000; *icon = "play"; snprintf(out, cap, "%s", T(rs ? "Resume" : "Play")); break; }
     case O_STREAMS: *icon = "play"; snprintf(out, cap, "%s", T("Streams")); break;
     case O_WATCHED: { int w = ep_watched(); *icon = w ? "eyeOff" : "eye"; snprintf(out, cap, "%s", T(w ? "Mark as unwatched" : "Mark as watched")); break; }
+    case O_NIGHT: *icon = "tm_none"; snprintf(out, cap, "%s", T("Add to tonight")); break;
     case O_TRAILER: *icon = "trailer"; snprintf(out, cap, "%s", T("Trailer")); break;
     default: { int on = lib_has(R.it.id); *icon = on ? "check" : "plus"; snprintf(out, cap, "%s", T(on ? "In Library" : "Library")); }
   }
@@ -107,6 +109,7 @@ static void make_opts(void) {
   if (is_ep()) kinds[n++] = O_STREAMS; else if (!onPage) kinds[n++] = O_PLAY; else if (strcmp(R.it.type, "series")) kinds[n++] = O_STREAMS;
   kinds[n++] = O_LIB; /* (Library among the first, as in the card menu) */
   if (is_ep() || strcmp(R.it.type, "series") || !R.season) kinds[n++] = O_WATCHED;
+  if (is_ep()) kinds[n++] = O_NIGHT;
   if (trailer_available(meta(), R.it.id)) kinds[n++] = O_TRAILER;
   int same = n == R.nopt; for (int i = 0; same && i < n; i++) same = R.opt[i].kind == kinds[i];
   if (!same) { for (int i = 0; i < n; i++) { Opt *o = &R.opt[i]; float x = i < R.nopt ? o->x.v : (i ? R.opt[i - 1].x.v + BD + BG : 0); memset(o, 0, sizeof *o); o->kind = kinds[i]; qt_set(&o->x, x); } R.nopt = n; }
@@ -124,6 +127,7 @@ static void act(int kind) {
     case O_PLAY: close_panel(); app_open_item(&it); break;
     case O_STREAMS: close_panel(); if (SCR == SCR_DETAIL) detail_open_streams(is_ep() ? it.videoId : it.id); else app_open_item(&it); break;
     case O_WATCHED: toggle_watched(); break;
+    case O_NIGHT: close_panel(); finish(); it.ep = 1; nightcard_open(&it); break;
     case O_TRAILER: close_panel(); detail_trailer(it.type, it.id, it.name); break;
     case O_LIB: sound_play(SND_TOGGLE); lib_toggle(&it); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_paint_lib(); break;
   }

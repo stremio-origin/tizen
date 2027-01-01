@@ -7,6 +7,7 @@
 #include "core/live.h"
 #include "core/store.h"
 #include "core/homeslots.h"
+#include "core/newsince.h"
 #include "ui/livewall.h"
 #include "screens/livepeek.h"
 #include "screens/saver.h"
@@ -34,6 +35,7 @@
 #include "screens/lib.h"
 
 #define MAXROWS 128 /* every installed catalog has its row (the answers' tokens carry the row in 7 bits) */
+#define HSLOTS (MAXROWS + 4) /* Home's rows in order: these and the special ones */
 #define FEAT_ROW (MAXROWS - 1) /* a token's row for a spotlight title */
 #define ROWS_TOP 478.0f             /* a focused row ends ~80 px above the bottom edge */
 #define HERO_X 48.0f
@@ -93,7 +95,7 @@ static int filtOn(Board *b) { return b->kind == 1 && !b->featOn && b->rowIdx >= 
 static int spotLike(Board *b) { return spotOn(b) || filtOn(b); } /* the spotlight stays up: on it, or on the strip under its dots */ /* the spotlight has the focus (its titles may still be on the way) */
 /* the Appearance studio (see the end of this file): a rail and a card over the real Home; Arrange rows over it all */
 static struct { int on, pending, fromSet, cat, inCard, sel, confirm, arr, picked, eye, ai, nsl, ny, cdir; double openAt, restAt, arrAt, trAt;
-  Tween pill, rk, ry, cy, ch, cf, inK, fx, fy, fw, fh, fr, ff, ak, lift, scroll, swk, rest; HomeSlot sl[MAXROWS + 3]; char ykey[MAXROWS + 3][80]; Tween yT[MAXROWS + 3], fT[MAXROWS + 3], eT[MAXROWS + 3], dT[MAXROWS + 3]; double hidAt[MAXROWS + 3]; } ED; /* (dT: a row hidden, eased; hidAt: when it was turned, for its eye's pop) */
+  Tween pill, rk, ry, cy, ch, cf, inK, fx, fy, fw, fh, fr, ff, ak, lift, scroll, swk, rest; HomeSlot sl[HSLOTS]; char ykey[HSLOTS][80]; Tween yT[HSLOTS], fT[HSLOTS], eT[HSLOTS], dT[HSLOTS]; double hidAt[HSLOTS]; } ED; /* (dT: a row hidden, eased; hidAt: when it was turned, for its eye's pop) */
 /* (pill: the top bar making way; rk: the rail and card in; ry: the rail's lit stop; cy, ch: the card's top and height; cf: its words fading in;
    inK: the focus in the card; f*: the focus light's box, corner and fill; ak: Arrange rows over Home; sl: its strips (every row Home can have);
    yT, fT, eT: each strip's place, focus and eye focus) */
@@ -292,6 +294,7 @@ static void closing_row(Board *b, const KeptRow *kp, int nk, const char *title, 
 static void board_special_row(Board *b, const KeptRow *kp, int nk, int which) {
   if (which == 0) { ItemList cw; if (lib_cw_items(&cw) > 0) { Row *r = row_add(b, "Continue Watching", 1, 0); if (r) { r->items = cw; r->hidden = 0; } else itemlist_clear(&cw); } else { itemlist_clear(&cw); closing_row(b, kp, nk, "Continue Watching", 1, 0); } }
   else if (which == 1) { ItemList up; if (notify_upcoming(&up) > 0) { Row *r = row_add(b, "Upcoming episodes", 1, 0); if (r) { r->items = up; r->hidden = 0; } else itemlist_clear(&up); } else closing_row(b, kp, nk, "Upcoming episodes", 1, 0); } /* the library's series airing in the next two weeks */
+  else if (which == 5) { ItemList nw; if (since_items(&nw) > 0) { Row *r = row_add(b, "New while you were away", 1, 0); if (r) { r->items = nw; r->hidden = 0; } else itemlist_clear(&nw); } else closing_row(b, kp, nk, "New while you were away", 1, 0); } /* (core/newsince.h) */
   else { ItemList lv; memset(&lv, 0, sizeof lv); /* (Discover never asks live_band: cleared below either way) */ if (b->kind == 0 && live_band(&lv) > 0) { Row *r = row_add(b, "Live TV", 0, 0); if (r) { r->items = lv; r->hidden = 0; r->round = 1; } else itemlist_clear(&lv); } else { itemlist_clear(&lv); if (b->kind == 0) closing_row(b, kp, nk, "Live TV", 0, 1); } } /* a live addon installed: All channels, the pinned, a few more */
 }
 /* ---- Discover's listing: the catalog chosen in the strip, asked with its genre, as lines of posters; its next page
@@ -414,14 +417,14 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
   if (disc) { DS.gen++; itemlist_clear(&DS.all); for (int i = 0; i < DMEM; i++) { itemlist_clear(&DS.part[i]); DS.used[i] = DS.has[i] = DS.mMore[i] = DS.mSkip[i] = DS.mWait[i] = 0; } DS.more = DS.paging = 0; DS.skipAt = 0; DS.pageAt = 0; DS.askAt = 0;
     if (disc_catalog()) { DS.askAt = app_now(); for (int i = 0; i < DS.nm; i++) sb_catalog_url(DS.m[i].url, DS.m[i].type, 100, on_disc, DUD(i)); fprintf(stderr, "[disc] %s %s (%d catalog%s)%s%s\n", FL.type, DS.m[0].title, DS.nm, DS.nm == 1 ? "" : "s", FL.genre[0] ? " · " : "", FL.genre); } } /* (one row kept for Continue Watching, or the strip) */
   /* Home: its rows in the person's order (core of Edit Home), a hidden one never made */
-  static HomeSlot slots[MAXROWS + 3]; int ns = disc ? 0 : board_home_slots(slots, MAXROWS + 3);
+  static HomeSlot slots[HSLOTS]; int ns = disc ? 0 : board_home_slots(slots, HSLOTS);
   int all = editAll; /* (every row, the hidden ones too) */
   for (int si = 0; si < ns; si++) { if (slots[si].hidden && !all) continue;
     if (slots[si].kind == 4) { int n0 = b->n; ItemList fy; memset(&fy, 0, sizeof fy); /* For you (core/taste.h): the picks for the moment, as a row */
       if (taste_row(&fy, 20) > 0) { Row *r = row_add(b, "For you", 0, 0); if (r) { r->items = fy; r->hidden = 0; } else itemlist_clear(&fy); } else { itemlist_clear(&fy); if (all) { Row *e = row_add(b, "For you", 0, 0); if (e) e->hidden = 0; } }
       if (b->n > n0) { Row *e = &b->rows[b->n - 1]; snprintf(e->key, sizeof e->key, "%s", slots[si].key); e->dim = slots[si].hidden != 0; } continue; }
-    if (slots[si].kind < 3) { int n0 = b->n; board_special_row(b, kp, nk, slots[si].kind);
-      if (b->n == n0 && all) { Row *e = row_add(b, slots[si].title, slots[si].kind < 2, 0); if (e) { e->round = slots[si].kind == 2; e->hidden = 0; } } /* (editing: an empty one still has its place to move) */
+    if (slots[si].kind < 3 || slots[si].kind == 5) { int n0 = b->n; board_special_row(b, kp, nk, slots[si].kind);
+      if (b->n == n0 && all) { Row *e = row_add(b, slots[si].title, slots[si].kind < 2 || slots[si].kind == 5, 0); if (e) { e->round = slots[si].kind == 2; e->hidden = 0; } } /* (editing: an empty one still has its place to move) */
       if (b->n > n0) { Row *e = &b->rows[b->n - 1]; snprintf(e->key, sizeof e->key, "%s", slots[si].key); e->dim = slots[si].hidden != 0; } continue; }
     int d = slots[si].d; if (d < 0 || d >= nd) continue;
     Row *r = row_add(b, defs[d].title, 0, 0); if (!r) break; int ri = (int)(r - b->rows); r->def = defs[d]; r->hasDef = 1; snprintf(r->key, sizeof r->key, "%s", slots[si].key); r->dim = slots[si].hidden != 0;
@@ -2348,7 +2351,7 @@ static void st_enter_card(void) { st_build(); int i = st_kept_item(); ED.inCard 
    plate lights and lifts, the others dim); Up / Down carries it, the one it passes sliding round it; OK sets it down,
    Back puts it back where it was picked up (ed_pick / ed_unpick). Right reaches its eye: OK there hides or shows it.
    The order is homeLayout (core/homeslots.c's rule), saved at each step as before. ---- */
-static int ed_i(const char *key) { for (int i = 0; i < ED.ny; i++) if (!strcmp(ED.ykey[i], key)) return i; if (ED.ny >= MAXROWS + 3) return -1; snprintf(ED.ykey[ED.ny], sizeof ED.ykey[0], "%s", key); tween_set(&ED.yT[ED.ny], 0); tween_set(&ED.fT[ED.ny], 0); tween_set(&ED.eT[ED.ny], 0); return ED.ny++; } /* (a row's own motion, kept by its key: yT how far it still is from its place, fT selected, eT its eye) */
+static int ed_i(const char *key) { for (int i = 0; i < ED.ny; i++) if (!strcmp(ED.ykey[i], key)) return i; if (ED.ny >= HSLOTS) return -1; snprintf(ED.ykey[ED.ny], sizeof ED.ykey[0], "%s", key); tween_set(&ED.yT[ED.ny], 0); tween_set(&ED.fT[ED.ny], 0); tween_set(&ED.eT[ED.ny], 0); return ED.ny++; } /* (a row's own motion, kept by its key: yT how far it still is from its place, fT selected, eT its eye) */
 #define OV_S 0.5f      /* the rows, at half their size */
 #define OV_TOP 150.0f  /* the list's top, under the top bar */
 #define OV_BOT 926.0f  /* its foot, over the keys */
@@ -2383,7 +2386,7 @@ static void ov_draw(Board *b, float kk) { int rtl = app_rtl(), h0 = hit_count();
         if (lk > 0.001f) gfx_shadow(px, py + 22 * lk, pw, ph, 28, 50, BLACK_A((int)(180 * lk)));
         gfx_rrect(px, py, pw, ph, 28, RGBA(36, 34, 50, (int)((150 + 90 * lk) * fk))); gfx_rrect(px, py, pw, ph, 28, WHITE_A((int)((12 + 14 * lk) * fk)));
         gfx_ring(px, py, pw, ph, 28, 2, WHITE_A((int)((60 + 180 * lk) * fk))); }
-      float dk = (float)r->dim; if (q >= 0 && q < MAXROWS + 3) { tween_to(&ED.dT[q], r->dim ? 1 : 0, 0.32f, EASE_CSS_EASE); tween_tick(&ED.dT[q], app_dt()); dk = ED.dT[q].v; } /* (hidden or shown: eased, never a jump) */
+      float dk = (float)r->dim; if (q >= 0 && q < HSLOTS) { tween_to(&ED.dT[q], r->dim ? 1 : 0, 0.32f, EASE_CSS_EASE); tween_tick(&ED.dT[q], app_dt()); dk = ED.dT[q].v; } /* (hidden or shown: eased, never a jump) */
       float ra = (1 - 0.7f * dk) * (me ? 1 : 1 - 0.5f * lift), n0 = 0.78f - 0.28f * dk, na = (n0 + (1 - n0) * fk) * (me ? 1 : 1 - 0.4f * lift);
       /* its name; selected: the grip after it (carried: the two ways it can go); at the far end its eye, "Hidden" before it */
       float my = sy + OV_NAME / 2 - 4, in = 24, nx = rtl ? ox + W - in : ox + in, tw = text_draw(T(r->title), nx, my - text_line_height(30) / 2.0f, 30, 700, WHITE_A((int)(255 * na)), -0.3f, W - 300, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
@@ -2391,7 +2394,7 @@ static void ov_draw(Board *b, float kk) { int rtl = app_rtl(), h0 = hit_count();
         if (lk > 0.5f) { icon_draw("k_up", rtl ? gx - 32 : gx, my - 13, 26, WHITE_A(245)); icon_draw("k_down", rtl ? gx : gx + 32, my - 13, 26, WHITE_A(245)); } else icon_draw("st_grip", gx, my - 13, 26, WHITE_A(170));
         gfx_opacity_pop(); }
       { float ev = fmaxf(fk, dk), ea = fmaxf(fk, (0.6f + 0.4f * fk) * dk); if (ea > 0.003f) { float ec = rtl ? ox + in + 22 : ox + W - in - 22; gfx_opacity_push(ea * (me ? 1 : 1 - 0.4f * lift));
-          float pt = q >= 0 && q < MAXROWS + 3 ? (float)((app_now() - ED.hidAt[q]) / 0.36) : 2, pop = pt >= 0 && pt < 1 ? sinf(pt * 3.14159f) * (1 - pt) : 0, es = 1 + 0.3f * pop; /* (turned: the eye pops) */
+          float pt = q >= 0 && q < HSLOTS ? (float)((app_now() - ED.hidAt[q]) / 0.36) : 2, pop = pt >= 0 && pt < 1 ? sinf(pt * 3.14159f) * (1 - pt) : 0, es = 1 + 0.3f * pop; /* (turned: the eye pops) */
           gfx_scale_push(es * (0.85f + 0.15f * ev), es * (0.85f + 0.15f * ev), ec, my);
           gfx_circle(ec, my, 22, RGBA(18, 19, 25, 220)); gfx_circle(ec, my, 22, WHITE_A((int)(24 + 40 * ek))); if (ek > 0.003f) gfx_ring(ec - 22, my - 22, 44, 44, 22, 2.5f, WHITE_A((int)(255 * ek)));
           if (dk < 0.997f) icon_draw("eye", ec - 12, my - 12, 24, WHITE_A((int)(240 * (1 - dk)))); if (dk > 0.003f) icon_draw("eyeOff", ec - 12, my - 12, 24, WHITE_A((int)(170 * dk))); /* (the one crossing into the other) */
@@ -2407,10 +2410,10 @@ static void ov_draw(Board *b, float kk) { int rtl = app_rtl(), h0 = hit_count();
       if (lk > 0.001f) gfx_offset_pop(); } }
   gfx_clip_pop(); gfx_scale_pop(); gfx_opacity_pop(); hit_trim(h0); } /* (the small cards take no pointer: the keys arrange) */
 static void arr_load(void) { /* the slots again (a row moved or hidden): each one's hidden fade and eye pop carried over by its key; opened: each row as it is, no fading */
-  static char ok[MAXROWS + 3][80]; static Tween ot[MAXROWS + 3]; static double oh[MAXROWS + 3]; int on = ED.nsl < MAXROWS + 3 ? ED.nsl : MAXROWS + 3;
+  static char ok[HSLOTS][80]; static Tween ot[HSLOTS]; static double oh[HSLOTS]; int on = ED.nsl < HSLOTS ? ED.nsl : HSLOTS;
   for (int i = 0; i < on; i++) { snprintf(ok[i], sizeof ok[i], "%s", ED.sl[i].key); ot[i] = ED.dT[i]; oh[i] = ED.hidAt[i]; }
-  ED.nsl = board_home_slots(ED.sl, MAXROWS + 3);
-  for (int i = 0; i < ED.nsl && i < MAXROWS + 3; i++) { int f = -1; if (ED.arr) for (int j = 0; j < on && f < 0; j++) if (!strcmp(ok[j], ED.sl[i].key)) f = j;
+  ED.nsl = board_home_slots(ED.sl, HSLOTS);
+  for (int i = 0; i < ED.nsl && i < HSLOTS; i++) { int f = -1; if (ED.arr) for (int j = 0; j < on && f < 0; j++) if (!strcmp(ok[j], ED.sl[i].key)) f = j;
     if (f >= 0) { ED.dT[i] = ot[f]; ED.hidAt[i] = oh[f]; } else { tween_set(&ED.dT[i], ED.sl[i].hidden ? 1 : 0); ED.hidAt[i] = -10; } } }
 static int arr_slot(const char *key) { for (int i = 0; i < ED.nsl; i++) if (!strcmp(ED.sl[i].key, key)) return i; return -1; }
 static void arr_save(void) { /* homeLayout: the keys in order, the hidden ones */
@@ -2452,7 +2455,7 @@ static int arr_key(Board *b, int k) {
     else nudge_start(&b->nudge, k);
     return 1; }
   if (k == K_UP || k == K_DOWN) { int d = k == K_DOWN ? 1 : -1, n = first_visible_row(b, b->rowIdx + d, d); if (n >= 0) { uf_carry(b, b->rowIdx, n); b->rowIdx = n; arr_sync(b); hero_soon(b, hs_ms(b)); sound_play(SND_FOCUS); } else nudge_start(&b->nudge, k); } /* (from row to row, as on Home) */
-  else if (k == (app_rtl() ? K_LEFT : K_RIGHT)) { HomeSlot *sl = &ED.sl[ED.ai]; char key[80]; snprintf(key, sizeof key, "%s", sl->key); sl->hidden = !sl->hidden; int hid = sl->hidden; if (ED.ai < MAXROWS + 3) ED.hidAt[ED.ai] = app_now(); arr_save(); arr_reflow(b, key); app_edit_kick(hid ? -1 : 1, 0.75f); sound_play(SND_TOGGLE); } /* (Right: hidden or shown at once, where it stands) */
+  else if (k == (app_rtl() ? K_LEFT : K_RIGHT)) { HomeSlot *sl = &ED.sl[ED.ai]; char key[80]; snprintf(key, sizeof key, "%s", sl->key); sl->hidden = !sl->hidden; int hid = sl->hidden; if (ED.ai < HSLOTS) ED.hidAt[ED.ai] = app_now(); arr_save(); arr_reflow(b, key); app_edit_kick(hid ? -1 : 1, 0.75f); sound_play(SND_TOGGLE); } /* (Right: hidden or shown at once, where it stands) */
   else if (k == K_OK) { ed_pick(); sound_play(SND_HOLD); }
   else if (k == K_BACK) { arr_leave(b); sound_play(SND_TAB); }
   return 1; }
@@ -2647,7 +2650,7 @@ static void st_item_draw(Board *b, int cat, const SItem *t, float X, float Y, in
   else if (t->kind == IK_STEP) { const char *v[10]; int n = settings_choices("bgTrailerVol", v, NULL, 10); const char *cur = store_get("bgTrailerVol", settings_look_default("bgTrailerVol")); int ci = 0; for (int i = 0; i < n; i++) if (!strcmp(v[i], cur)) ci = i; /* Volume: ten steps */
     float vw = text_width("100", 26, 700, 0), sw = n * 13 - 4, sx0 = rtl ? ex + vw + 12 : ex - vw - 12 - sw; text_draw(cur, ex, cy - text_line_height(26) / 2.0f, 26, 700, tc, 0, 0, rtl ? ALIGN_LEFT : ALIGN_RIGHT);
     for (int i = 0; i < n; i++) { float qx = rtl ? sx0 + (n - 1 - i) * 13 : sx0 + i * 13; gfx_rrect(qx, cy - 7, 9, 14, 3, WHITE_A((int)((i <= ci ? 235 : 60) * a))); } }
-  else if (t->kind == IK_ACT && t->act == A_ARRANGE) { static unsigned ser = ~0u; static int sh, tot; if (ser != store_serial()) { ser = store_serial(); static HomeSlot hs[MAXROWS + 3]; int m = board_home_slots(hs, MAXROWS + 3); tot = m; sh = 0; for (int i = 0; i < m; i++) sh += !hs[i].hidden; } /* (how many show of all there are) */
+  else if (t->kind == IK_ACT && t->act == A_ARRANGE) { static unsigned ser = ~0u; static int sh, tot; if (ser != store_serial()) { ser = store_serial(); static HomeSlot hs[HSLOTS]; int m = board_home_slots(hs, HSLOTS); tot = m; sh = 0; for (int i = 0; i < m; i++) sh += !hs[i].hidden; } /* (how many show of all there are) */
     char c[24]; snprintf(c, sizeof c, "%d / %d", sh, tot); text_draw(c, ex, cy - text_line_height(24) / 2.0f, 24, 600, WHITE_A((int)(170 * a)), 0, 0, rtl ? ALIGN_LEFT : ALIGN_RIGHT); }
   (void)cat;
 }
@@ -2784,7 +2787,7 @@ int studio_fit_check(const char *assetDir) {
       if (!conf && cat == C_COLOUR) for (int k = 0; k < L.n; k++) if (L.it[k].kind == IK_SW && text_width(T(L.it[k].lb), 24, 500, 0) > ST_W) FAIL("the colour \"%s\" is wider than its line", T(L.it[k].lb)); }
     if (all) fprintf(stderr, "[fit] %s: the tallest card \"%s\" %.0f\n", lc, tallCat, tallest);
     { const char *cl[2] = { T("Home Studio"), T("Arrange rows") }; for (int k = 0; k < 2; k++) if (text_width(cl[k], 32, 700, 0) + 112 > 1400) FAIL("the capsule's \"%s\" is too wide", cl[k]); }
-    { const char *rn[3] = { T("Continue Watching"), T("Upcoming episodes"), T("Live TV") }; for (int k = 0; k < 3; k++) if (!fit_lines(rn[k], ARR_NAME_W, 2, 30, 600)) FAIL("Arrange rows: \"%s\" does not fit its strip", rn[k]); if (text_width(T("Hidden"), 24, 500, 0) > ARR_NAME_W) FAIL("\"%s\"", T("Hidden")); }
+    { const char *rn[4] = { T("Continue Watching"), T("Upcoming episodes"), T("Live TV"), T("New while you were away") }; for (int k = 0; k < 4; k++) if (!fit_lines(rn[k], ARR_NAME_W, 2, 30, 600)) FAIL("Arrange rows: \"%s\" does not fit its strip", rn[k]); if (text_width(T("Hidden"), 24, 500, 0) > ARR_NAME_W) FAIL("\"%s\"", T("Hidden")); }
     { const char *hl[8] = { T("Move"), T("Drop"), T("Cancel"), T("Show"), T("Hide"), T("Back"), T("Done"), T("Show / hide") }; float tot = 0; for (int k = 0; k < 8; k++) { float w = st_hint_w(0, hl[k]); if (w > tot) tot = w; } if (3 * tot + 2 * 56 + 80 > 1800) FAIL("Arrange rows' keys are too wide (%.0f)", 3 * tot + 2 * 56 + 80); } }
   #undef FAIL
   fprintf(stderr, "[fit] studio: %d word%s do not fit\n", bad, bad == 1 ? "" : "s"); return bad; }

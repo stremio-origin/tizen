@@ -20,18 +20,18 @@ int main(void) {
   const char *dir = "/tmp/sb_homeslots_test"; char cmd[200]; snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", dir, dir); if (system(cmd)) {} store_init(dir);
   def(0, "hAAA", "a0_0", "movie", "Popular"); def(1, "hBBB", "a0_1", "series", "Series"); def(2, "hCCC", "a1_0", "tv", "Channels"); def(3, "hDDD", "a2_0", "movie", "Other");
   HomeSlot s[10]; int n;
-  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "cw,up,fy*,live,c:hAAA,c:hBBB,c:hDDD"), "default: cw, up, For you (off), live, the catalogs (a live one held by the live row)");
-  n = home_slots(s, 10, D, 4, 0); CHECK(!strcmp(order(s, n), "cw,up,fy*,c:hAAA,c:hBBB,c:hCCC,c:hDDD"), "no live row: a live catalog is a row of its own");
+  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "cw,new,up,fy*,live,c:hAAA,c:hBBB,c:hDDD"), "default: cw, up, For you (off), live, the catalogs (a live one held by the live row)");
+  n = home_slots(s, 10, D, 4, 0); CHECK(!strcmp(order(s, n), "cw,new,up,fy*,c:hAAA,c:hBBB,c:hCCC,c:hDDD"), "no live row: a live catalog is a row of its own");
   store_set("homeLayout", "{\"o\":[\"c:hDDD\",\"cw\",\"live\",\"up\",\"c:hAAA\"],\"h\":[\"up\"]}");
-  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,live,up*,fy*,c:hAAA,c:hBBB"), "saved order and hidden; one not saved goes after the row it follows");
+  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,new,live,up*,fy*,c:hAAA,c:hBBB"), "saved order and hidden; one not saved goes after the row it follows");
   store_set("homeLayout", "{\"o\":[\"c:a2_0\",\"cw\",\"up\",\"live\",\"c:a0_0\"],\"h\":[\"c:a0_1\"]}");
-  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,up,fy*,live,c:hAAA,c:hBBB*"), "old position keys read as the catalogs that have them now");
+  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,new,up,fy*,live,c:hAAA,c:hBBB*"), "old position keys read as the catalogs that have them now");
   CHECK(strstr(store_get("homeLayout", ""), "c:hDDD") && !strstr(store_get("homeLayout", ""), "c:a"), "and saved again in the stable keys");
-  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,up,fy*,live,c:hAAA,c:hBBB*"), "the same order the next time");
+  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,new,up,fy*,live,c:hAAA,c:hBBB*"), "the same order the next time");
   def(0, "hAAA", "a1_0", "movie", "Popular"); def(3, "hDDD", "a3_0", "movie", "Other"); /* (an addon installed before them: positions shift, keys do not) */
-  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,up,fy*,live,c:hAAA,c:hBBB*"), "an addon installed elsewhere moves no saved row");
-  store_set("homeLayout", "not json"); n = home_slots(s, 10, D, 4, 1); CHECK(n == 7 && !strcmp(s[0].key, "cw"), "a broken layout: the default order");
-  store_set("homeLayout", "{\"o\":[\"cw\",\"fy\",\"up\",\"live\"],\"h\":[]}"); n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "cw,fy,up,live,c:hAAA,c:hBBB,c:hDDD"), "For you turned on and moved: shown where it was put");
-  store_set("homeLayout", "{\"o\":[\"cw\",\"fy\",\"up\"],\"h\":[\"fy\"]}"); n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "cw,fy*,live,c:hAAA,c:hBBB,c:hDDD,up"), "For you turned off again (the rows not saved follow it, as any row)");
+  n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "c:hDDD,cw,new,up,fy*,live,c:hAAA,c:hBBB*"), "an addon installed elsewhere moves no saved row");
+  store_set("homeLayout", "not json"); n = home_slots(s, 10, D, 4, 1); CHECK(n == 8 && !strcmp(s[0].key, "cw"), "a broken layout: the default order");
+  store_set("homeLayout", "{\"o\":[\"cw\",\"fy\",\"up\",\"live\"],\"h\":[]}"); n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "cw,new,fy,up,live,c:hAAA,c:hBBB,c:hDDD"), "For you turned on and moved: shown where it was put");
+  store_set("homeLayout", "{\"o\":[\"cw\",\"fy\",\"up\"],\"h\":[\"fy\"]}"); n = home_slots(s, 10, D, 4, 1); CHECK(!strcmp(order(s, n), "cw,new,fy*,live,c:hAAA,c:hBBB,c:hDDD,up"), "For you turned off again (the rows not saved follow it, as any row)");
   if (fails) printf("%d of %d checks failed\n", fails, checks); else printf("all ok (%d checks)\n", checks);
   return fails != 0; }

@@ -26,6 +26,7 @@ static int eligible(const cJSON *it) {
   if (*js_str(js_obj(it, "behaviorHints"), "defaultVideoId", "")) return 0; /* a single-video title */
   return *js_str(it, "_id", "") != 0;
 }
+int notify_follows(const cJSON *it) { return eligible(it); }
 
 /* ---- asking ---- */
 static struct { int busy, pending, gotAny; double retryAt, bootAt; cJSON *eps, *up; void (*changed)(void); int force; } N;

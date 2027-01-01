@@ -10,6 +10,7 @@
 #include "core/stremio.h"
 #include "cJSON.h"
 
+int  notify_follows(const cJSON *libItem);   /* a series whose new episodes are looked for */
 void notify_tick(void (*changed)(void));    /* once a frame: asks when due (signed in, the library there); changed() when the answers changed what shows */
 void notify_refresh(void);                  /* ask now (a series just added, the library pulled) */
 /* a library item's new episodes: the first not yet watched (*vid, its season and episode), when the newest came out;

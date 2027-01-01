@@ -55,6 +55,7 @@
 #include "ui/subfonts.h"
 #include "ui/asssubs.h"
 #include "screens/pstudio.h"
+#include "screens/findcard.h"
 
 /* ---- the stream's text, read for the info chips: resolution, HDR, audio ---- */
 static void lower(const char *s, char *out, size_t cap) { size_t i = 0; for (; s[i] && i + 1 < cap; i++) out[i] = (char)tolower((unsigned char)s[i]); out[i] = 0; }
@@ -1326,6 +1327,7 @@ static void build_btns(void) {
   if (!P.isTrailer && !live_title()) B("src", "p_src", T("Sources"), 0); /* (a channel: the working stream is found for it) */
   if (P.isTrailer) { if (trSubsN) B("cc", "p_subs", T("Subtitles"), 0); } /* a trailer's captions: one press on, one off */
   else if (!live_title()) B("subs", "p_subs", T("Subtitles"), 0); /* (a live channel: none to choose) */
+  if (!P.isTrailer && !live_title()) B("find", "nav_search", T("Find a line"), 0);
   if (!P.isTrailer) B("aud", "p_aud", T("Audio"), 0);
   if (!P.isTrailer && !live_title()) B("spd", "", T("Speed"), 0); /* (its face: the speed, as a number) */
   const char *am = !strcmp(P.aspect, "fill") ? "Fill the screen" : !strcmp(P.aspect, "zoom") ? "Zoom" : "Original"; B("asp", "p_asp", T(am), 0);
@@ -1343,6 +1345,7 @@ static int btn_index(const char *id) { for (int i = 0; i < P.nbtn; i++) if (!str
 static void arm_hide(void) { P.hideAt = now_() + 5; }
 static void chips_in(void);
 static void show_osd(int keepFocus) {
+  if (P.mode >= 8) return; /* (a card has the keys: the controls came up behind it and stayed once it was gone, and Back then closed the film) */
   if (P.mode == 0) { P.mode = 1; if (!keepFocus) { P.row = 0; P.bIdx = 0; } }
   { const char *e = getenv("SB_PLAY_BTN"); if (e && !keepFocus) { int b = btn_index(e); if (b >= 0) { P.row = 0; P.bIdx = b; } } } /* (development: SB_PLAY_BTN=spd: the controls come up on that button) */
   int was = P.osd; P.skm = 0; P.osd = 1; arm_hide();
@@ -2034,9 +2037,42 @@ static void pos_key(int k) {
   if (k == K_UP) pos_change(1); else if (k == K_DOWN) pos_change(-1); else if (k == K_OK) pos_close(); else if (k == K_LEFT || k == K_RIGHT) nudge_start(&P.nudge, k); }
 static struct { float y, h, ux, uw, dx, dw, ox, ow; } PZ; /* the card's parts, for the pointer */
 static void hub_from_player(void) { close_tray(); P.osd = 0; P.mode = 6; hub_open(1, P.id); } /* the live hub over the channel playing (mode 6) */
+/* ---- "Find a line" (screens/findcard.h, mode 12): the film held, its subtitles searched as the words are typed. All of
+   them when they are a file (the one in use, or one of the same language fetched quietly); of the ones inside the film
+   only what was read so far, until such a file is here ---- */
+static struct { int res, busy, tries, own; unsigned bad[3]; int nbad; double at, lookAt; unsigned tok; char url[SB_SUB_URL]; } FN; /* res: it was playing; own: the lines are the subtitles in use (their delay counts) */
+static const char *find_lang(void) { if (!strncmp(P.curSub, "ext:", 4)) return P.pick.lang; if (!strncmp(P.curSub, "emb:", 4)) { int t = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb && i < 16; i++) if (P.emb[i].idx == t) return P.emb[i].lang; } return ""; }
+static int find_inside(void) { /* what was read of the ones inside the film: 1 when there is some */
+  if (!mkv) return 0; int tr = -1; if (!strncmp(P.curSub, "emb:", 4)) tr = atoi(P.curSub + 4); else { const char *w = want_sub(); for (int i = 0; i < P.nEmb && i < 16 && tr < 0; i++) if (embKind[i] != 3 && !emb_forced(&P.emb[i]) && lang_match(P.emb[i].lang, *w ? w : i18n_lang())) tr = P.emb[i].idx; } if (tr < 0) return 0;
+  enum { ML = 6000, TB = 600000 }; MkvLine *l = malloc(ML * sizeof *l); char *tb = malloc(TB); Cue *c = malloc(ML * sizeof *c); int n = l && tb && c ? mkv_lines_in(mkv, tr, 0, 1e9, l, ML, tb, TB) : 0; if (n > ML) n = ML;
+  for (int i = 0; i < n; i++) c[i] = (Cue){ l[i].s, l[i].e, (char *)l[i].t }; if (n > 0) { FN.own = !strncmp(P.curSub, "emb:", 4); findcard_text(c, n, FINDT_PART); } free(l); free(tb); free(c); return n > 0; }
+static void find_quiet(void);
+static void on_find_cues(int st, Cue *c, int n, void *ud) {
+  if ((unsigned)(uintptr_t)ud != FN.tok || P.mode != 12) { subs_free(c, n); return; } FN.busy = 0;
+  if (n > 0) { FN.own = 0; FN.tries = 99; findcard_text(c, n, FINDT_ALL); fprintf(stderr, "[find] %d lines\n", n); } else { fprintf(stderr, "[find] a file that could not be read (%d)\n", st); if (FN.nbad < 3) FN.bad[FN.nbad++] = url_h(FN.url); }
+  subs_free(c, n); }
+static void find_quiet(void) { /* a file to read whole: the first of the first language that has one */
+  if (FN.nbad >= 3) return; static VidTrack ts[16]; int nt = video_audio_tracks(ts, 16), sel = P.curAud >= 0 ? P.curAud : video_audio_current(); const char *spoken = ""; for (int i = 0; i < nt; i++) if (ts[i].idx == sel) spoken = ts[i].lang;
+  const char *want[4] = { find_lang(), want_sub(), i18n_lang(), spoken }; const SubEntry *e = NULL;
+  for (int w = 0; w < 4 && !e; w++) for (int li = 1; li <= 2 && !e && *want[w]; li++) { const SubEntry *x = li == 1 ? P.ext : P.adx; int m = li == 1 ? P.nExt : P.nAdx;
+    for (int i = 0; i < m && !e; i++) { int no = x[i].forced; for (int b = 0; b < FN.nbad; b++) no |= FN.bad[b] == url_h(x[i].url); if (!no && lang_match(x[i].lang, want[w])) e = &x[i]; } }
+  if (!e) return; snprintf(FN.url, sizeof FN.url, "%s", e->url); FN.busy = 1; FN.tok++; subs_load_lang(FN.url, e->lang, on_find_cues, (void *)(uintptr_t)FN.tok); }
+static void find_open(void) {
+  if (!P.live || P.closing || P.isTrailer || live_title()) return; if (P.prompt.autoN) { P.prompt.autoN = 0; paint_prompt(); } unsigned tok = FN.tok + 1; memset(&FN, 0, sizeof FN); FN.tok = tok; FN.res = !paused(); FN.at = now_(); if (FN.res) { video_pause(); save_progress(1); } P.osd = 0; P.mode = 12; findcard_open();
+  if (!strncmp(P.curSub, "ext:", 4) && P.ncues > 0) { FN.own = 1; FN.tries = 99; findcard_text(P.cues, P.ncues, FINDT_ALL); } else find_inside(); }
+static void find_run(void) { /* (the list of files can still be on its way) */
+  if (FN.tries >= 99 || FN.busy || now_() < FN.lookAt) return; FN.lookAt = now_() + 1; find_quiet(); if (FN.busy) return; if (++FN.tries >= 12 || FN.nbad >= 3) { FN.tries = 99; if (findcard_what() == FINDT_WAIT) findcard_text(NULL, 0, FINDT_NO); } }
+static void find_shut(void) { FN.tok++; FN.busy = 0; findcard_close(); }
+static void find_done(int r) {
+  if (r == FINDCARD_NONE) return; double t = findcard_at() + (FN.own ? P.subDelay : 0) - 1.5, d = dur(); find_shut(); P.mode = 0;
+  if (r == FINDCARD_GO) { if (t < 0) t = 0; if (d > 0 && t > d - 5) t = d - 5; fprintf(stderr, "[find] to %.0f s\n", t); int was = paused() || FN.res; video_seek(t); if (was) play_on(); } else if (FN.res && video_state() != VID_PLAYING) play_on(); }
+/* its clock, and what closes it from outside: another film, the phone playing on */
+static void findcard_run(float dt) { findcard_tick(dt);
+  if (!P.open || P.closing || P.mode != 12) { if (findcard_on()) find_shut(); } else { find_run(); if (video_state() == VID_PLAYING && now_() - FN.at > 1.5) { find_shut(); P.mode = 0; } } }
 static void act(const char *id) {
   if (!strcmp(id, "pp")) toggle(); else if (!strcmp(id, "beg")) from_start(); else if (!strcmp(id, "asp")) next_aspect(); else if (!strcmp(id, "spd")) next_speed(); else if (!strcmp(id, "nxt")) next_auto(); else if (!strcmp(id, "cc")) cc_toggle();
   else if (!strcmp(id, "chn")) { hub_from_player(); return; }
+  else if (!strcmp(id, "find")) { find_open(); return; }
   else open_tray(!strcmp(id, "eps") ? 1 : !strcmp(id, "src") ? 2 : !strcmp(id, "aud") ? 3 : 4);
   arm_hide();
 }
@@ -2064,6 +2100,7 @@ void player_key(int k, int down) {
   if (P.failed && P.canNext && k == K_OK) { try_next(); return; }
   if (!P.started || !P.live || P.failed) { if (k == K_BACK || k == K_EXIT) close_player(0, 0); return; } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
+  if (P.mode == 12 && k != K_STOP && k != K_EXIT) { find_done(findcard_key(k)); return; } /* find a line (the letters' board mirrors its own keys) */
   if (P.mode == 7) { if (k == K_STOP || k == K_EXIT) { pstudio_abort(); close_player(0, 0); } else pstudio_key(app_mirror_key(k)); return; } /* the Player studio over the film: every key is its own */
   if ((P.mode == 4 || P.mode == 5) && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) { if (k == K_PLAYPAUSE || (k == K_PLAY) == paused()) toggle(); return; } /* the card stays: the controls don't come */
   if (k == K_PLAY) { if (paused()) play_on(); show_osd(1); return; }
@@ -2743,6 +2780,7 @@ void player_away(int behind) {
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
 void player_tick(float dt) {
   speed_tick(); taste_watch_tick(dt);
+  findcard_run(dt);
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
   status_tick(); pw_tick(); ps_tick(); if (getenv("SB_PREV_LOG")) sp_dev_log(); { static double npAt; if (now_() - npAt > 1) { npAt = now_(); np_tick(); } }
@@ -2848,7 +2886,7 @@ void player_tick(float dt) {
     if (P.ssOn && !paused()) ss_exit();
     /* (the player has no screensaver of its own any more: the app's one comes over a paused film) */
     if (paused()) { if (!P.pzSince) P.pzSince = now_(); } else P.pzSince = 0; /* (how long it has been paused, any way) */
-    int pz = paused() && P.mode != 2 && P.mode != 7 && !P.pw.on; if (pz && !P.pausedShown) { if (!P.pausedAt) P.pausedAt = now_(); if (now_() - P.pausedAt > 0.35) { P.pausedShown = 1; show_osd(1); } }
+    int pz = paused() && P.mode != 2 && P.mode < 7 && !P.pw.on; if (pz && !P.pausedShown) { if (!P.pausedAt) P.pausedAt = now_(); if (now_() - P.pausedAt > 0.35) { P.pausedShown = 1; show_osd(1); } }
     else if (!pz) { P.pausedAt = 0; P.pausedShown = 0; }
     if (P.seekT >= 0 && now_() >= P.seekCommitAt) commit_seek();
     if (P.seekSnapAt) { static int stalled; double tn = now_(); /* (SB_SEEKSNAP: a committed seek's time to playing again, its picture there) */
@@ -2862,6 +2900,7 @@ void player_tick(float dt) {
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) save_progress(0);
     if (vs == VID_ENDED && !P.ended && live_reload("the stream ended")) vs = video_state();
     if (vs == VID_ENDED && !P.ended) { P.ended = 1; int wf = wrong_file(); if (!wf) scrobble_player_end(video_time(), dur(), 1); save_progress(1); mark_watched(); if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") && P.next.has && !wf) P.endGoAt = now_() + 0.6; else close_player(0, 0); }
+    if (P.mode == 12) return; /* (asking: nothing starts, nothing else comes up) */
     if (P.endGoAt && now_() >= P.endGoAt) { P.endGoAt = 0; go_next(); if (!P.open || P.closing) return; }
     check_prompt();
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused()) prompt_go(0);
@@ -3371,7 +3410,7 @@ static void draw_osd(void) {
         x -= 16; } }
     if (pr->k == 3) { float top = PG.card ? PG.prY[0] : H - pb - ui_pill_height(1); marks_capsule(W - rm, top - 16); } /* the marks over the buttons (or the next-up card), right edges in line */
     gfx_offset_pop(); gfx_opacity_pop(); }
-  dly_draw(); pos_draw(); if (P.mode != 6) live_card_draw(); if (hub_player_mode()) hub_draw(); /* (the hub opened from Home is the page's: never drawn again over the picture) */ lglass_light(0);
+  dly_draw(); pos_draw(); findcard_draw(); if (P.mode != 6) live_card_draw(); if (hub_player_mode()) hub_draw(); /* (the hub opened from Home is the page's: never drawn again over the picture) */ lglass_light(0);
 }
 /* a credits button as the phone draws it: the one with the focus solid white with dark words, the other glass; the
    countdown's accent fills it from its left; OK presses it a little */
@@ -3866,6 +3905,7 @@ void player_ptr(int type, float x, float y) {
   if (type == 2) { if (P.barDown && onBar) { ptr_hv(1, x); double d = dur(); if (d > 0) { P.seekT = P.hvP * d; P.seekScrub = 1; commit_seek(); } } P.barDown = 0; return; } /* the bar seeks on release, where the pointer is then */
   int down = type == 1;
   if (P.mode == 7) { pstudio_ptr(x, y, down); return; } /* (the Player studio: its stops and choices) */
+  if (P.mode == 12) { find_done(findcard_ptr(x, y, down)); return; }
   if (P.mode == 5 && P.styK) return; /* (the style card: the remote's keys) */
   if (P.mode == 5) { if (down && PZ.h > 0 && y >= PZ.y && y <= PZ.y + PZ.h) { if (x >= PZ.ux && x <= PZ.ux + PZ.uw) pos_change(y < PZ.y + PZ.h / 2 ? 1 : -1); else if (x >= PZ.ox && x <= PZ.ox + PZ.ow) pos_close(); } return; } /* the position card: its keys and Done */
   if (P.mode == 4) { /* the delay card: its buttons; elsewhere the picture stays as it is */

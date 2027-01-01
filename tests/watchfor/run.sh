@@ -1,0 +1,8 @@
+#!/bin/bash
+# tests/watchfor/run.sh : a film waited for: what is asked and when, with the real store
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; mkdir -p "$ROOT/build/watchfor"
+W="-Wall -Wextra -Wno-unused -Wno-unused-parameter -Wno-misleading-indentation -Wno-format-truncation -Wno-missing-field-initializers -Wno-deprecated-declarations"
+cc -std=gnu11 -D_GNU_SOURCE $W -O1 -g ${SB_ASAN:+-fsanitize=address,undefined} -I"$ROOT/build/watchfor" -I"$ROOT/tests/profiles/stub" -I"$ROOT/src" -I"$ROOT/third_party/cjson" -include "$ROOT/src/core/net.h" "$ROOT/tests/watchfor/test_logic.c" \
+  "$ROOT/src/core/watchfor.c" "$ROOT/src/core/store.c" "$ROOT/third_party/cjson/cJSON.c" -lz -lm -lpthread -o "$ROOT/build/watchfor/logic"
+"$ROOT/build/watchfor/logic"

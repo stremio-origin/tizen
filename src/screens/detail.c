@@ -139,7 +139,7 @@ static void on_trailer(const Trailer *t, const char *err, void *ud) {
   if (!t) { player_close(); toast(T("No trailer available"), 2600, NULL); return; }
   Stream s; memset(&s, 0, sizeof s); snprintf(s.url, sizeof s.url, "%s", t->url); snprintf(s.name, sizeof s.name, "%s", T(t->name[0] ? t->name : "Trailer"));
   if (t->alt[0]) player_fallback(t->alt); /* HLS first (IMDb's MP4s mark too few keyframes to seek), the MP4 when it fails */
-  player_trailer_subs(t->subs, t->nsubs);
+  player_trailer_next(t);
   app_play(&s, "other", TR.id, TR.id, 0);
 }
 static void trailer_go(const cJSON *m) { TR.tok = trailer_find_meta(m, TR.id, 0, on_trailer, NULL); }

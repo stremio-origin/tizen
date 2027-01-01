@@ -7,6 +7,8 @@
 #include <stddef.h>
 /* the local address for url with reqHdrs / respHdrs ("Name: value" lines); 0 when the proxy cannot start (then url) */
 int hproxy_url(const char *url, const char *reqHdrs, const char *respHdrs, char *out, size_t cap);
+/* a playlist the app wrote itself, at a local address ending in name (the last few are kept; the same text, the same address); 0: no proxy */
+int hproxy_text(const char *name, const char *text, char *out, size_t cap);
 
 /* A file the TV plays through here so the app sees its bytes as they pass (the subtitle reader takes its subtitle
    blocks from them: no second download beside the film). A new local address each call; the tap's ud is held (ref +1)

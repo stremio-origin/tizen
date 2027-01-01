@@ -10,6 +10,7 @@
 #include "core/bgtrailer.h"
 #include "core/best.h"
 #include "core/keys.h"
+#include "core/video.h"
 #include "core/store.h"
 #include "core/json.h"
 #include "core/i18n.h"
@@ -844,7 +845,7 @@ void bg_draw(void) {
   if (z != 1) gfx_scale_pop();
 }
 /* the window is cleared transparent while the background trailer shows through it */
-int app_bg_video(void) { return btr_under() && (!player_open() || btr_handing()); } /* (and while the player's art comes over it) */
+int app_bg_video(void) { return btr_under() && (!player_open() || btr_handing() || btr_handed()); } /* (and while the player's art comes over it) */
 
 /* ---- screens, keys ---- */
 static double lastNav; static int curKey; /* the trailer's own idleness: OK (a tap, a hold) neither counts nor stops it */
@@ -1074,7 +1075,20 @@ void app_breadcrumb(const char *what) { char sid[64] = ""; if (screens[SCR] && s
   snprintf(e, 96, "%s on %s%s", what, app_share_screen(), sid); }
 int app_breadcrumbs(char *out, size_t cap) { size_t o = 0; out[0] = 0; for (int i = 0; i < crumbN && o + 100 < cap; i++) o += (size_t)snprintf(out + o, cap - o, "[in] %s\n", crumb[(crumbHead + i) % 30]); return (int)o; }
 static const char *key_word(int k) { static const char *const N[] = { "?", "Left", "Right", "Up", "Down", "OK", "Back", "Play", "Pause", "Play/Pause", "Stop", "Rewind", "Forward", "Red", "Green", "Yellow", "Blue", "Channel up", "Channel down", "Exit", "pointer on", "pointer off", "a typed character", "Info" }; return k >= 0 && k < (int)(sizeof N / sizeof N[0]) ? N[k] : "?"; }
+/* Play/Pause while a trailer plays on Home, Discover or the Library: that very one full screen, where it is (nothing loaded
+   again); Back brings it back. Its captions and its stream (to seek in it) go with it */
+static int trailer_full(void) {
+  if (!btr_playing() || homeedit_on() || app_overlay || !app_play_hook) return 0;
+  const Trailer *t = btr_handoff(); if (!t) return 0;
+  Stream s; memset(&s, 0, sizeof s); snprintf(s.url, sizeof s.url, "%s", t->url); snprintf(s.name, sizeof s.name, "%s", T(t->name[0] ? t->name : "Trailer"));
+  char id[SB_ID]; snprintf(id, sizeof id, "%s", bgt_last_title());
+  if (t->alt[0]) player_fallback(t->alt); player_trailer_next(t); player_adopt_next(s.url, 0, 0, SB_W, SB_H, 0);
+  app_play_hook(&s, "other", id, id, 0); if (player_open()) video_set_volume(100, 500); else video_unload(); /* (not taken: never left playing with nobody holding it) */ return 1; }
 static void key_core(int k, int down, int repeat) {
+  { static int held; /* (that press, still held: not the player's Pause) */ if (down && !repeat) held = 0;
+    if ((k == K_PLAYPAUSE || k == K_PLAY) && down) { if (repeat && held) return; if (!repeat && !player_open() && trailer_full()) { held = 1; return; }
+      if (!repeat && !player_open() && btr_halted() && !app_overlay && btr_back(0)) { held = 1; lastIn = NOW; return; } } /* (stopped: Play goes on with it) */
+    if (k == K_BACK && down && !player_open() && !app_overlay && !homeedit_on() && !topNav.active && !saver_on() && btr_back(repeat)) { if (!repeat) { app_breadcrumb("Back, on the trailer"); sound_play(SND_FOCUS); } lastIn = NOW; return; } } /* Back stops the trailer where it is, and goes on with it */
   if (down && !repeat && k != K_CHAR) app_breadcrumb(crumbClick && k == K_OK ? "a click" : key_word(k)); /* (typed characters: counted where they are typed, never kept) */
   if (down) keyHeld = repeat != 0;
   if (k == K_OK) okDown = down;
@@ -1340,10 +1354,11 @@ void app_draw(void) {
         int g = (int)(255 * pa + .5f); /* (its picture darkened in one pass: the same as black laid over it, one full-screen layer instead of two) */
         if (pgSnapOk) gfx_image(pgSnap.tex, 0, 0, SB_W, SB_H, 0, RGBA(g, g, g, 255), 0, 1, 1, 0);
         else { if (pa > 0.003f) page_draw(); if (pa < 0.999f) gfx_rect(0, 0, SB_W, SB_H, BLACK_A(255 - g)); } }
-      else { if (pa < 0.999f) gfx_opacity_push(pa); if (pa > 0.003f) page_draw(); if (pa < 0.999f) gfx_opacity_pop(); } } sx_layer(1); player_draw(); whos_player_badge(); streams_over_frame(app_dt()); sx_layer(0); sx_flush(); toast_draw(); saver_draw(); return; }
+      else { float zx = 0, zy = 0, z = player_page_zoom(&zx, &zy); if (z != 1) gfx_scale_push(z, z, zx, zy); /* (Home's trailer opening full screen: the page comes nearer as it goes) */
+        if (pa < 0.999f) gfx_opacity_push(pa); if (pa > 0.003f) page_draw(); if (pa < 0.999f) gfx_opacity_pop(); if (z != 1) gfx_scale_pop(); player_zoom_window(); } } sx_layer(1); player_draw(); whos_player_badge(); streams_over_frame(app_dt()); sx_layer(0); sx_flush(); toast_draw(); saver_draw(); return; }
   if (saver_covers()) { saver_draw(); return; } /* nothing under it is seen: not drawn */
   page_draw();
-  sx_flush(); /* a logo or poster on its way from the last page */
+  btr_hint_draw(); sx_flush(); /* a logo or poster on its way from the last page */
   toast_draw();
   saver_draw();
 }

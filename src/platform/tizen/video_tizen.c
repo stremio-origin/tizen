@@ -64,7 +64,7 @@ static unsigned tGen = 1; /* (the stream and its track choice) */
    callbacks carry their stream's number: an old stream's late word is ignored. */
 enum { Q_DROP = 1, Q_START, Q_PAUSE, Q_SEEK, Q_VOL, Q_TRACK, Q_SUBOFF, Q_SUBON, Q_PLACE, Q_INFO, Q_TRACKS, Q_READY, Q_RATE };
 typedef struct { int op; void *h; int i, j; } QCmd;
-static QCmd q[64]; static int qn, qBusy, qStarted; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
+static QCmd q[64]; static int qn, qBusy, qOp, qStarted; static pthread_mutex_t qmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qcv = PTHREAD_COND_INITIALIZER;
 static volatile unsigned curGen = 1; static volatile int startFailGen; static volatile unsigned startedGen; /* (the stream the worker last started: playing only from then, as before the worker) */
 static void *volatile polH; static volatile unsigned polGen; /* the stream the worker keeps an eye on (its position every 0.25 s) */
 /* what the worker last read, for the drawing thread */
@@ -125,14 +125,16 @@ int video_init(const char *appId) {
 
 /* Fill / Zoom: a part of the frame (source pixels) shown in a box of the screen; set by video_set_crop, kept until a
    plain window is asked for (each new stream gets it again) */
-static int cropOn, csx, csy, csw, csh; static float cdx, cdy, cdw, cdh;
+static int cropOn; static double csx, csy, csw, csh; static float cdx, cdy, cdw, cdh;
 static int cropFull; /* a TV without the source crop: Fill / Zoom as the TV's own "cropped full screen" (the frame kept in proportion, its edges past the screen cut) */
-static void place_on(void *h) { /* (the worker) */
+static void place_on(void *h, int step) { /* (the worker; step: one of a glide, the display mode is the same already) */
   if (!h) return; int sw, sh; screen(&sw, &sh);
   if (cropFull && P.set_display_mode) { TC("set_display_mode", P.set_display_mode(h, DM_CROPPED_FULL)); return; }
   if (cropOn && vW > 0 && vH > 0 && P.set_video_roi && P.set_display_roi_area && P.set_display_mode) {
-    TC("set_display_mode", P.set_display_mode(h, DM_DST_ROI)); TC("set_display_roi_area", P.set_display_roi_area(h, (int)cdx, (int)cdy, (int)cdw, (int)cdh));
-    TC("set_video_roi", P.set_video_roi(h, (double)csx / vW, (double)csy / vH, (double)csw / vW, (double)csh / vH)); return; }
+    if (!step) TC("set_display_mode", P.set_display_mode(h, DM_DST_ROI));
+    static void *atH; static int at[4]; int b[4] = { (int)lroundf(cdx), (int)lroundf(cdy), (int)lroundf(cdw), (int)lroundf(cdh) }; /* (its box already there: only the part of the frame moves, one order the TV does whole) */
+    if (!step || h != atH || memcmp(at, b, sizeof b)) { TC("set_display_roi_area", P.set_display_roi_area(h, b[0], b[1], b[2], b[3])); atH = h; memcpy(at, b, sizeof b); }
+    TC("set_video_roi", P.set_video_roi(h, csx / vW, csy / vH, csw / vW, csh / vH)); return; }
   if (P.set_video_roi) TC("set_video_roi", P.set_video_roi(h, 0, 0, 1, 1));
   int full = ww >= sw - 1 && wh >= sh - 1 && wx <= 0.5f && wy <= 0.5f;
   if (P.set_display_mode) TC("set_display_mode", P.set_display_mode(h, full ? DM_LETTER_BOX : DM_DST_ROI));
@@ -149,7 +151,7 @@ static void *q_run(void *a) { (void)a;
     pthread_mutex_lock(&qmu);
     if (!qn) { if (polH) { struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 250000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; } pthread_cond_timedwait(&qcv, &qmu, &ts); } else pthread_cond_wait(&qcv, &qmu); }
     QCmd c = { 0, NULL, 0, 0 }; if (qn) { c = q[0]; memmove(q, q + 1, sizeof(QCmd) * (size_t)(--qn)); }
-    void *ph = polH; unsigned pg = polGen; qBusy = 1; pthread_mutex_unlock(&qmu);
+    void *ph = polH; unsigned pg = polGen; qBusy = 1; qOp = c.op; pthread_mutex_unlock(&qmu);
     void *h = c.h; int r;
     switch (c.op) {
       case 0: if (ph) { int ms = 0, s = 0, b0 = 0, b1 = 0, ok = P.get_play_position && TC("get_play_position", P.get_play_position(ph, &ms)) == 0; if (P.get_state) TC("get_state", P.get_state(ph, &s));
@@ -169,13 +171,13 @@ static void *q_run(void *a) { (void)a;
       case Q_TRACK: if (P.select_track) TC("select_track", P.select_track(h, c.i, c.j)); break;
       case Q_SUBOFF: if (P.set_subtitle_silent) TC("set_subtitle_silent", P.set_subtitle_silent(h, 1)); break;
       case Q_SUBON: if (P.select_track) TC("select_track", P.select_track(h, ST_TEXT, c.i)); if (P.set_subtitle_silent) TC("set_subtitle_silent", P.set_subtitle_silent(h, 0)); break;
-      case Q_PLACE: place_on(h); break;
-      case Q_READY: place_on(h); if (P.set_volume) TC("set_volume", P.set_volume(h, c.i / 100.0f, c.i / 100.0f)); break; /* (the newer TVs: prepared, not started) */
+      case Q_PLACE: place_on(h, c.i); break;
+      case Q_READY: place_on(h, 0); if (P.set_volume) TC("set_volume", P.set_volume(h, c.i / 100.0f, c.i / 100.0f)); break; /* (the newer TVs: prepared, not started) */
       case Q_INFO: { int d = 0, w = 0, hh = 0; char *ac = NULL, *vc = NULL; if (P.get_duration) TC("get_duration", P.get_duration(h, &d)); if (P.get_video_size) TC("get_video_size", P.get_video_size(h, &w, &hh)); if (P.get_codec_info) TC("get_codec_info", P.get_codec_info(h, &ac, &vc));
         tracks_read(h, (unsigned)c.i);
         pthread_mutex_lock(&pmu); pub.dur = d > 0 ? d / 1000.0 : 0; pub.w = w; pub.h = hh; snprintf(pub.ac, sizeof pub.ac, "%s", ac ? ac : "?"); snprintf(pub.vc, sizeof pub.vc, "%s", vc ? vc : "?"); pub.infoGen = (unsigned)c.i; pthread_mutex_unlock(&pmu); free(ac); free(vc); break; }
       case Q_TRACKS: tracks_read(h, (unsigned)c.i); break; }
-    pthread_mutex_lock(&qmu); qBusy = 0; pthread_mutex_unlock(&qmu); }
+    pthread_mutex_lock(&qmu); qBusy = 0; qOp = 0; pthread_mutex_unlock(&qmu); }
   return NULL; }
 static void drop(void) { if (!pl) return; curGen++; pthread_mutex_lock(&qmu); polH = NULL; pthread_mutex_unlock(&qmu); q_put(Q_DROP, pl, 0, 0); pl = NULL; prepared = 0; infoWait = 0; } /* (closed by the worker; its callbacks from now on are ignored) */
 /* The TV's player follows no redirect (a debrid link answers with one): the final address is found first, on a worker
@@ -234,7 +236,7 @@ static void start_player(const char *u, int startMs) {
   /* the newer TVs (hosts B, C, D): only the source, its callbacks, the window and letter box before it prepares, as the
      reference does there; its place, crop and volume once it is prepared, before it starts (Q_READY) */
   if (sbh_newer()) { if (P.set_display_mode) TC("set_display_mode", P.set_display_mode(pl, DM_LETTER_BOX)); volSent = -1; }
-  else { place_on(pl); /* (its place and crop, before it prepares: the worker idle) */
+  else { place_on(pl, 0); /* (its place and crop, before it prepares: the worker idle) */
     if (P.set_volume) TC("set_volume", P.set_volume(pl, vol / 100.0f, vol / 100.0f)); volSent = vol; }
   { static int said; if (said < 3) { said++; sbh_trace("player", "prepare"); } }
   int r = TC("prepare_async", P.prepare_async(pl, on_prepared, g));
@@ -288,6 +290,12 @@ void video_set_window(float x, float y, float w, float h) {
   if (x == wx && y == wy && w == ww && h == wh && !cropOn && !cropFull) return; wx = x; wy = y; ww = w; wh = h; cropOn = 0; cropFull = 0; q_put(Q_PLACE, pl, 0, 0);
 }
 VidPlaneCaps video_plane_caps(void) { VidPlaneCaps c = { 0, 0, 0, 1 }; return c; }
+/* small steps, one at a time as the worker does them, a frame apart at most */
+static int gliding, glideN; /* (the first step sets the mode: the picture may have been in letter box) */
+int video_plane_glide(int on) { gliding = on; glideN = 0; return P.set_video_roi && P.set_display_roi_area && P.set_display_mode ? 16 : -1; }
+int video_plane_step(const float s[4], const float d[4]) { if (!P.set_video_roi || !P.set_display_roi_area) return 0;
+  cropFull = 0; cropOn = 1; csx = s[0]; csy = s[1]; csw = s[2]; csh = s[3]; cdx = d[0]; cdy = d[1]; cdw = d[2]; cdh = d[3]; q_put(Q_PLACE, pl, gliding && glideN++, 0); return 1; }
+int video_plane_pending(void) { pthread_mutex_lock(&qmu); int r = qOp == Q_PLACE; for (int k = 0; k < qn && !r; k++) r = q[k].op == Q_PLACE; pthread_mutex_unlock(&qmu); return r; }
 int video_partial_plane(void) { return P.set_display_roi_area != NULL; }
 int video_set_crop(int sx, int sy, int sw, int sh, float dx, float dy, float dw, float dh) {
   if (!P.set_video_roi || !P.set_display_roi_area || sw <= 0 || sh <= 0) { /* no source crop on this TV (a 2018 set's player has none): */

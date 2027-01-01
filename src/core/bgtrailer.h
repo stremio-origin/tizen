@@ -5,13 +5,15 @@
 #ifndef SB_BGTRAILER_H
 #define SB_BGTRAILER_H
 #include "core/stremio.h"
+#include "core/trailer.h"
 
 typedef enum {
   BGT_OFF = 0,   /* nothing */
   BGT_WAIT,      /* idle: looking the trailer up */
   BGT_LOAD,      /* loading behind the art (not shown yet) */
   BGT_SHOW,      /* playing: the art uncovers it, the boards dim */
-  BGT_GONE       /* stopped and off screen; the decoder is let go in a pause of the remote */
+  BGT_GONE,      /* stopped and off screen; the decoder is let go in a pause of the remote */
+  BGT_HALT       /* stopped by Back, where it is: Back again goes on with it, any other key lets it go */
 } BgtState;
 
 /* what the boards see, once a frame */
@@ -33,11 +35,17 @@ typedef struct {
 } BgtHooks;
 
 void bgt_init(const BgtHooks *h);
+const char *bgt_last_title(void);  /* the last title one was looked for, whatever it does now */
 const char *bgt_title(void);       /* the title whose trailer is on its way or playing ("" none) */
 void bgt_tick(const BgtView *v);    /* once a frame, from whatever screen is up */
 void bgt_key(void);                 /* any key or pointer action: it stops at once */
 void bgt_now(void);                 /* the next tick decides at once (not on its one-second beat): the Appearance studio's preview starts without the rest delay */
 void bgt_release_now(void);         /* the player is about to load: hidden and unloaded now, no fade */
+const Trailer *bgt_handoff(void);   /* the player takes the one playing as it plays (what it is: url is the one loaded): nothing hidden or let go; NULL when none shows */
+void bgt_handed_now(const Trailer *t);   /* the player changed it for another of the same title (its language): that one from here on */
+void bgt_handed_end(int back);      /* back: the player gave it back, still playing, until a key (the Back that left the player is not one); else it is over (none starts again until a key) */
+int  bgt_halt(void);                /* Back while it shows: stopped where it is (1: done); the backend covers and pauses it */
+int  bgt_go_on(void);               /* Back again: it shows on from there */
 void bgt_playing(void);             /* the backend shows its first frame */
 void bgt_ended(void);               /* it ended (or failed for good) */
 void bgt_failed(void);              /* it failed: before it shows, the next lower MP4 is tried (1080p -> 720p -> 480p); else as ended */

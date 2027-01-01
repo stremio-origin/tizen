@@ -47,6 +47,11 @@ void   video_set_window(float x, float y, float w, float h);
    moved smoothly (one move behind a dip to black). SB_GROW_LEAD / SB_GROW_STEP / SB_GROW=cut override (development) */
 typedef struct { int perFrame, leadMs, stepMs, cut; } VidPlaneCaps;
 VidPlaneCaps video_plane_caps(void);
+/* a picture moved a little at a time while it plays (Home's trailer opening full screen): the least ms between two steps,
+   -1 when this TV can't; on, the steps are small ones; pending, the last one asked has not been done yet */
+int    video_plane_glide(int on);
+int    video_plane_pending(void);
+int    video_plane_step(const float src[4], const float dst[4]); /* one of those steps: like video_set_crop, the part of the frame to a fraction of a pixel */
 /* zoom: a part of the decoded frame (pixels of video_width x video_height) shown in a rectangle of the
    screen (layout units). This is how Fill and Zoom work on a TV, never a window larger than the screen.
    0 when the platform cannot crop (then the picture stays whole) */

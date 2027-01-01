@@ -12,12 +12,13 @@
 typedef struct { char url[1536], lang[8], name[64], kind[12]; } TrailerSub;  /* kind: "srt" (IMDb) or "timedtext" (YouTube) */
 typedef struct {
   char url[2048];      /* what to load: the best HLS variant, or an MP4 (low quality: the sharpest MP4, 1080p / 720p / 480p) */
-  char alt[2048];      /* the MP4 to try when the HLS stream fails ("" = none) */
+  char alt[2048];      /* the one to try when url fails ("" = none); the background trailer: the HLS stream, which can be sought in (its MP4s cannot) */
   char down[2][2048];  /* the background trailer: the lower MP4s to fall back to, in order (720p then 480p; "" = none) */
   char mime[32];       /* "application/x-mpegurl" or "video/mp4" */
   char name[128];      /* the clip's own name ("Official Trailer"); "Trailer" when unknown */
   int  runtime;        /* seconds, 0 = unknown */
-  char source[8];      /* "imdb" or "youtube" */
+  char lang[8];        /* what it is in, as trlang.h's tags ("it"); "" = not known */
+  char source[8];      /* "imdb", "youtube", "addon" or "apple" (its page on Apple TV: the ones dubbed in a language) */
   TrailerSub subs[TRAILER_MAX_SUBS]; int nsubs;
 } Trailer;
 /* t is NULL on failure (err: "timeout", "unavailable", ...); it lives only for the call */
@@ -28,6 +29,10 @@ typedef void (*TrailerCb)(const Trailer *t, const char *err, void *ud);
 unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, TrailerCb cb, void *ud);
 /* the same from a title's metadata (meta may be NULL: then the id alone) */
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud);
+/* the same title's trailer in that one language (a tag, "en"), or none: for the viewer to change to while one plays. Full quality */
+unsigned trailer_find_lang(const char *imdbId, const char *tag, TrailerCb cb, void *ud);
+/* the language the title was made in, from the weekly list ("" not known: most often English); never called back inside the call */
+void     trailer_orig_lang(const char *imdbId, void (*cb)(const char *tag, void *ud), void *ud);
 void     trailer_cancel(unsigned tok);   /* its callback never runs */
 void     trailer_tick(void);             /* once a frame: deadlines and retries */
 

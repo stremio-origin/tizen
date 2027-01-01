@@ -19,6 +19,8 @@ int  player_waiting(void);
 void player_choose_best(const char *type, const char *id, const char *vid);
 void player_cast_best(const char *type, const char *id, const char *vid, double pos); /* a phone's playbest: the same choice, then from pos (0: from the start) */
 int  player_open(void);
+float player_page_zoom(float *cx, float *cy); /* Home's trailer going full screen or back: the page's scale (1: none), about (cx, cy) */
+void player_zoom_window(void); /* over the page: the window a poster's trailer opens through */
 int  player_nerd_lines(char (*out)[120], int max); /* Stats for nerds: what plays and how */
 int  player_art_full(void);
 int  player_live(void);           /* the picture is up: the window must be transparent */
@@ -29,13 +31,14 @@ void player_tick(float dt);
 void player_draw(void);
 /* the next play's captions when it is a trailer (type "other"): set before player_play, shown with the CC button; the
    trailer's own name (the tag over the art and in the title block) is the stream's name */
-void player_trailer_subs(const TrailerSub *subs, int n);
 /* the next play's fallback URL: the same file another way, tried once when the first one fails */
 void player_fallback(const char *url);
 /* the next play's captions when it is a trailer (type "other"): IMDb's or YouTube's tracks, fetched with
    trailer_sub_load when chosen; n = 0 for none */
 #include "core/trailer.h"
 void player_trailer_subs(const TrailerSub *subs, int n);
+/* the next play is this trailer: its captions, and its language, for the others it can be had in (the Language button) */
+void player_trailer_next(const Trailer *t);
 /* a file's chapters, the best source for the skip prompts: a reader that can list them sets the hook; it is called
    when the skips are looked up and answers once with player_chapters() (n = 0: none) */
 typedef struct { char name[96]; double s, e; } PlayerChapter;

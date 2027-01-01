@@ -244,7 +244,6 @@ static void tick(float dt) {
 static void chip_focus(int i, int b) { (void)b; if (S.zone != 1 || S.chipIdx != i) { S.zone = 1; S.chipIdx = i; } }
 static void chip_act(int i, int b) { (void)b; if (S.filter != S.chips[i]) { S.zone = 1; S.chipIdx = i; S.filter = S.chips[i]; S.idx = 0; rebuild(); } }
 static void item_focus(int i, int b) { (void)b; if (S.zone != 0 || S.idx != i) { S.zone = 0; S.idx = i; } }
-static void item_act(int i, int b) { (void)b; S.zone = 0; S.idx = i; play(i); }
 static void outside_act(int a, int b) { (void)a; (void)b; streams_close(0); } /* beside the sheet: put it away */
 /* the small spinner: a quarter turn of the accent on a faint ring */
 static void spinner(float cx, float cy) {
@@ -364,7 +363,7 @@ static void draw(void) {
     if (fa < 1) gfx_opacity_push(fa); if (rdy > 0.01f) gfx_offset_push(0, rdy);
     if (S.headY[i] >= 0) text_draw(S.groups[g].name, rtl ? lx - 22 : lx + 22, S.headY[i] + 26, 24, 600, WHITE_A(184), 0, LW - 44, al);
     int f = S.zone == 0 && i == S.idx; float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
-    hit_add(x0, iy, LW, ih, item_focus, item_act, i, 0);
+    hit_add(x0, iy, LW, ih, item_focus, NULL, i, 0); /* (a click is OK: held, its details) */
     const char *nm = S.nm[i]; const char *ds = row_desc(i); int ico = S.kind[i] != R_PLAIN;
     float tx = rtl ? lx - 24 + nx : x0 + 24 + nx, ty = iy + 18 + ny; uint32_t nc = f ? ACC_FG : ACC3;
     if (ico) { icon_draw("play", rtl ? tx - ICO : tx, ty + (NM_LH - ICO) / 2 + 1, ICO, nc); tx += rtl ? -(ICO + 10) : ICO + 10; }

@@ -667,6 +667,12 @@ int player_sub_scope(void) {
    lines stay what the sync works on); plain otherwise, and from the moment renders get too slow here */
 static double sync_map(double t, double *rate);
 static int demoAssOurs, assReal; /* the Player studio's styled sample is the one open; the film itself wants styled drawing */
+/* how far up the styled lines go (libass's line position, % of the picture): the Position setting (8 %, the default, leaves them
+   where the script puts them), and out of the way of the controls, the seek bar or an open tray, as the plain lines (P.subB).
+   Only the dialogue at the bottom moves: signs and lines at the top stay where the film put them */
+static double ass_line(float vy, float vh) {
+  double base = pos_pct() > 8 ? pos_pct() - 8 : 0; if (vh <= 0 || P.subB.to <= SB_H * pos_pct() / 100.0f + 1) return base;
+  double up = (P.subB.to - vy) / vh * 100; return up > base ? up : base; }
 static void ass_sync(void) {
   { static char seen[16]; const char *v = store_get("subsAssStyle", "styled"); if (strcmp(v, seen)) { if (seen[0]) P.assPlain = 0; snprintf(seen, sizeof seen, "%s", v); } } /* the viewer chose again (the Player studio, Settings): styled lines are tried again, the "too heavy" kept only until then */
   int n = -1, k = -1, styled = !P.assPlain && strcmp(store_get("subsAssStyle", "styled"), "plain"); mkv_keep_raw(strcmp(store_get("subsAssStyle", "styled"), "plain") != 0); /* (Plain: the events' plain text only, as before; Styled: kept whole, a switch never re-reads) */
@@ -684,7 +690,7 @@ static void ass_sync(void) {
   float vx = 0, vy = 0, vw = SB_W, vh = SB_H; int w = video_width(), h = video_height();
   if (w > 0 && h > 0 && !strcmp(P.aspect, "fit")) { float a = (float)w / h; if (a > SB_W / SB_H) { vh = SB_W / a; vy = (SB_H - vh) / 2; } else { vw = SB_H * a; vx = (SB_W - vw) / 2; } }
   VidState vs = video_state(); double t = video_time() - P.subDelay, rate = 1; if (ext) t = sync_map(t, &rate);
-  asssubs_set_line(pos_pct() > 8 ? pos_pct() - 8 : 0); /* the Position setting: 8 % (the default) leaves styled lines where the script puts them */
+  asssubs_set_line(ass_line(vy, vh));
   asssubs_tick(t, rate, vs == VID_PLAYING && !video_settling(), video_fps(), vx, vy, vw, vh, w, h, SUB_SIZES[size_idx()] / 100.0f);
 }
 static const char *skip_mode(void) { return store_get("skipIntro", "auto"); } /* the intro / recap button: auto, show, off */
@@ -3029,7 +3035,9 @@ static void pics_draw(void) {
   float kx, ky, ox, oy;
   if (f->cw >= 1280) { float k = fminf((float)SB_W / f->cw, (float)SB_H / f->ch); kx = ky = k; ox = (SB_W - f->cw * k) / 2; oy = (SB_H - f->ch * k) / 2; } /* (a cropped film's own subtitles keep their place on the full frame) */
   else { kx = vw / f->cw; ky = vh / f->ch; ox = vx; oy = vy; }
-  for (int i = 0; i < picNt; i++) gfx_image(picTex[i], ox + f->r[i].x * kx, oy + f->r[i].y * ky, f->r[i].w * kx, f->r[i].h * ky, 0, WHITE_A(255), 0, 0, 1, 1);
+  float low = 0, up = 0; for (int i = 0; i < picNt; i++) if (oy + f->r[i].y * ky > SB_H / 2) low = fmaxf(low, oy + (f->r[i].y + f->r[i].h) * ky); /* (those at the bottom: above the controls while they show, as the lines) */
+  if (P.subB.v > SB_H * pos_pct() / 100.0f + .5f && low > SB_H - P.subB.v) up = low - (SB_H - P.subB.v);
+  for (int i = 0; i < picNt; i++) gfx_image(picTex[i], ox + f->r[i].x * kx, oy + f->r[i].y * ky - (oy + f->r[i].y * ky > SB_H / 2 ? up : 0), f->r[i].w * kx, f->r[i].h * ky, 0, WHITE_A(255), 0, 0, 1, 1);
   subDrew = 1; }
 static void draw_subs_lines(void) {
   float bottom = P.subB.v; /* the page's bottom: 8 %, above the controls (420), the seek bar (200) or an open tray (62 %), gliding 0.3 s */

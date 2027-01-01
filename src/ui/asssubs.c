@@ -19,6 +19,7 @@
 #include "ui/asssubs.h"
 #include "ui/atlas.h"
 #include "ui/gfx.h"
+#include "core/anim.h"
 #include "core/net.h"
 #include "platform/plat.h"
 #include "platform/mem.h"
@@ -39,7 +40,7 @@ static volatile double assRenderMs; /* the renders' running average, for Stats f
 double asssubs_render_ms(void) { return assRenderMs; }
 
 typedef struct { int x, y, w, h; uint32_t color; unsigned char *bm; } Piece;   /* bm: w*h alpha, tight */
-typedef struct { Piece *p; int n, posOnly; int fw, fh; } Frame;
+typedef struct { Piece *p; int n, posOnly; int fw, fh; int slide; } Frame; /* slide: the same lines, raised or lowered (asssubs_set_line) */
 typedef struct Inst {
   pthread_t th; pthread_mutex_t mu; pthread_cond_t cv; int dead;
   MkvSession *mkv; int track; char url[4096], lang[16]; char *script; /* script: a whole subtitle file instead of a track */
@@ -49,7 +50,7 @@ typedef struct Inst {
   Frame *pending; int slow, fail;
 } Inst;
 static Inst *cur;                                    /* the open one (main thread) */
-static struct { Piece *p; int n; AtlasSlot *s; int *ns; int fw, fh; } shown; /* the frame on screen: its pieces and their atlas slots (several per tiled piece) */
+static struct { Piece *p; int n; AtlasSlot *s; int *ns; int fw, fh; float *dy; double slideAt; } shown; /* the frame on screen: its pieces and their atlas slots (several per tiled piece) */
 static int failSaid, gotFrame; /* gotFrame: the open one's first frame has come */
 
 static double wall(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -173,7 +174,7 @@ static void *run(void *arg) {
         ar = 1; snprintf(font, sizeof font, "%s/fonts/NotoSansArabic.ttf", plat_asset_dir()); snprintf(fam, sizeof fam, "Noto Sans Arabic");
         ass_set_fonts(rd, font, fam, ASS_FONTPROVIDER_NONE, NULL, 1); gen = ~0u; fprintf(stderr, "[ass] Arabic lines in a track that doesn't say so: Noto Sans Arabic\n"); break; }
     double nl = assLine; int lineCh = nl != line; if (lineCh) { line = nl; ass_set_line_position(rd, line); } /* the viewer's subtitle position: dialogue raised, signs where the film put them */
-    int resized = nfw != fw || nfh != fh || nvw != vw || nvh != vh || nsc != scale || lineCh;
+    int resized = nfw != fw || nfh != fh || nvw != vw || nvh != vh || nsc != scale, slide = lineCh && !resized; if (lineCh) resized = 1;
     if (resized) { fw = nfw; fh = nfh; vw = nvw; vh = nvh; scale = nsc; ass_set_frame_size(rd, fw, fh); if (vw > 0 && vh > 0) ass_set_storage_size(rd, vw, vh);
       /* the picture's own rectangle inside the frame: the script is laid out over it */
       float k = fw / 1920.0f; int l = (int)(vx * k), tp = (int)(vy * (fh / 1080.0f)), rr = fw - (int)((vx + vww) * k), bb = fh - (int)((vy + vhh) * (fh / 1080.0f));
@@ -196,10 +197,10 @@ static void *run(void *arg) {
       { static int slowDev = -1; if (slowDev < 0) slowDev = getenv("SB_ASS_SLOW") ? atoi(getenv("SB_ASS_SLOW")) : 0; if (slowDev) { struct timespec z = { 0, slowDev * 1000000L }; nanosleep(&z, NULL); } } /* development: SB_ASS_SLOW=<ms> per render */
       double ms = (wall() - t0) * 1000;
       if (g != gen || resized) changed = 2;
-      gen = g; lastNow = now; nextAt = next_change(tr, now, &anim);
+      unsigned gen0 = gen; gen = g; lastNow = now; nextAt = next_change(tr, now, &anim);
       if (changed) {
         Frame *f = calloc(1, sizeof *f); int cnt = 0; for (ASS_Image *i = im; i; i = i->next) if (i->w > 0 && i->h > 0) cnt++;
-        f->p = calloc(cnt ? cnt : 1, sizeof *f->p); f->posOnly = changed == 1; f->fw = fw; f->fh = fh;
+        f->p = calloc(cnt ? cnt : 1, sizeof *f->p); f->posOnly = changed == 1; f->fw = fw; f->fh = fh; f->slide = slide && g == gen0 && !jumped && !smpCh;
         for (ASS_Image *i = im; i; i = i->next) { if (i->w <= 0 || i->h <= 0) continue; Piece *p = &f->p[f->n++]; p->x = i->dst_x; p->y = i->dst_y; p->w = i->w; p->h = i->h; p->color = i->color;
           if (!f->posOnly) { p->bm = malloc((size_t)i->w * i->h); if (p->bm) for (int y = 0; y < i->h; y++) memcpy(p->bm + (size_t)y * i->w, i->bitmap + (size_t)y * i->stride, i->w); } }
         pthread_mutex_lock(&A->mu);
@@ -236,9 +237,15 @@ out:
 }
 
 /* ---- the main thread ---- */
+/* raised or lowered (the controls coming and going): each piece glides from where it was, in the time the plain lines take */
+static float slide_k(void) { if (!shown.dy) return 0; float x = (float)((wall() - shown.slideAt) / (0.3 * ANIM_SPEED)); return x >= 1 ? 0 : 1 - ease_apply(EASE_CSS_EASE, x); }
+static float *slide_from(const Frame *f) { /* how far each piece of the new frame is from its place on screen now; NULL: not the same lines */
+  if (!f->slide || !shown.n || f->n != shown.n || f->fh != shown.fh) return NULL; float *dy = calloc((size_t)f->n, sizeof *dy), k = slide_k(); if (!dy) return NULL;
+  for (int i = 0; i < f->n; i++) { const Piece *a = &shown.p[i], *b = &f->p[i]; if (abs(a->x - b->x) > 2 || abs(a->w - b->w) > 2 || abs(a->h - b->h) > 2) { free(dy); return NULL; } dy[i] = a->y + (shown.dy ? shown.dy[i] * k : 0) - b->y; }
+  return dy; }
 static void shown_clear(void) {
   for (int i = 0; i < shown.n; i++) { for (int k = 0; k < shown.ns[i]; k++) atlas_release(&shown.s[i * 4 + k]); free(shown.p[i].bm); }
-  free(shown.p); free(shown.s); free(shown.ns); memset(&shown, 0, sizeof shown);
+  free(shown.p); free(shown.s); free(shown.ns); free(shown.dy); memset(&shown, 0, sizeof shown);
 }
 static void upload(int i) { /* a piece into the atlas: whole, or as tiles of up to TILE px (at most 2x2: bigger is cut short) */
   Piece *p = &shown.p[i]; shown.ns[i] = 0; if (!p->bm) return;
@@ -288,7 +295,7 @@ void asssubs_tick(double t, double rate, int playing, double fps, float vx, floa
   if (!f) return;
   if (f->posOnly && f->n == shown.n) { for (int i = 0; i < f->n; i++) { shown.p[i].x = f->p[i].x; shown.p[i].y = f->p[i].y; } frame_free(f); return; } /* only the places moved */
   if (f->posOnly) { frame_free(f); return; } /* (a move for a frame that never came: the next whole one follows) */
-  shown_clear(); gotFrame = 1; shown.n = f->n; shown.p = f->p; shown.fw = f->fw; shown.fh = f->fh; f->p = NULL; f->n = 0; free(f);
+  float *dy = slide_from(f); shown_clear(); shown.dy = dy; shown.slideAt = wall(); gotFrame = 1; shown.n = f->n; shown.p = f->p; shown.fw = f->fw; shown.fh = f->fh; f->p = NULL; f->n = 0; free(f);
   shown.s = calloc(shown.n ? shown.n * 4 : 1, sizeof *shown.s); shown.ns = calloc(shown.n ? shown.n : 1, sizeof *shown.ns);
   for (int i = 0; i < shown.n; i++) upload(i);
 }
@@ -297,13 +304,13 @@ void asssubs_sample(int on) { Inst *A = cur; if (!A) return; on = !!on; pthread_
 int asssubs_visible(void) { return cur && shown.n > 0 && shown.fw > 0; } /* a styled line on screen now */
 void asssubs_draw(void) {
   if (!cur || !shown.n || shown.fw <= 0) return;
-  float kx = 1920.0f / shown.fw, ky = 1080.0f / shown.fh;
+  float kx = 1920.0f / shown.fw, ky = 1080.0f / shown.fh, sk = slide_k();
   for (int i = 0; i < shown.n; i++) { Piece *p = &shown.p[i]; uint32_t c = ((uint32_t)(255 - (p->color & 0xff)) << 24) | (p->color >> 8); if (!(c >> 24)) continue;
     if (brightK < 0.999f) c = (c & 0xff000000u) | ((uint32_t)(((c >> 16) & 255) * brightK) << 16) | ((uint32_t)(((c >> 8) & 255) * brightK) << 8) | (uint32_t)((c & 255) * brightK);
     int tx = (p->w + TILE - 1) / TILE; if (tx > 2) tx = 2;
     for (int k = 0; k < shown.ns[i]; k++) { AtlasSlot *s = &shown.s[i * 4 + k];
       if (!atlas_valid(s)) { for (int j = 0; j < shown.ns[i]; j++) atlas_release(&shown.s[i * 4 + j]); upload(i); s = &shown.s[i * 4 + k]; if (k >= shown.ns[i] || !atlas_valid(s)) break; } /* its page was reused: in again */
       int ox = (k % tx) * TILE, oy = (k / tx) * TILE; float u0, v0, u1, v1; atlas_uv(s, &u0, &v0, &u1, &v1); atlas_touch(s);
-      gfx_alpha_tex_uv(atlas_tex(s->page), (p->x + ox) * kx, (p->y + oy) * ky, s->w * kx, s->h * ky, c, u0, v0, u1, v1); }
+      gfx_alpha_tex_uv(atlas_tex(s->page), (p->x + ox) * kx, (p->y + oy + (sk > 0 ? shown.dy[i] * sk : 0)) * ky, s->w * kx, s->h * ky, c, u0, v0, u1, v1); }
   }
 }

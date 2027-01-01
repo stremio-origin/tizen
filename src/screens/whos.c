@@ -249,7 +249,6 @@ static float stag(double since, int i, float delay) { float e = (float)((app_now
 static FaceLife life_of(int i, int focus) { FaceLife l = { 0 }; l.lookX = focus ? 0 : W.look[i]; l.lookY = focus ? 0.15f : 0.1f; l.blink = W.blink[i] > 0 ? sinf(W.blink[i] * 3.14159f) : 0; return l; }
 static void dashed_disc(float cx, float cy, float r, uint32_t c) { for (int i = 0; i < 36; i++) { float a = i * 6.2832f / 36; gfx_circle(cx + cosf(a) * r, cy + sinf(a) * r, 2.6f, c); } }
 static void hit_tile(int i, int b) { (void)b; if (W.mode == M_PICK) W.sel = i; }
-static void hit_tile_act(int i, int b) { (void)b; if (W.mode == M_PICK && !W.closing) { W.sel = i; pick_ok(i); } }
 /* the face in motion between pages: from (x0, y0, d0) to (x1, y1, d1) over the crossfade (or its own, slower, way) */
 static float mv(double since, float dur) { return ease_apply(EASE_WEB, clampf((float)((app_now() - since) / dur), 0, 1)); }
 static const char *ROWN[ER_N];
@@ -273,7 +272,7 @@ static void draw_row(float a, int hide) { /* hide: the tile whose face is moving
       if (f && W.holding) { float hp = app_hold_k(W.okAt); if (hp > 0) hold_trace_draw(cx - d / 2, cy - d / 2, d, d, d / 2, ease_apply(EASE_IN_OUT, hp)); }
       float ny = ROWY + FD / 2 * 1.18f + 26; text_draw(name_of(p), cx, ny, NAMEPX, k > 0.5f ? 700 : 500, nc, 0, FD + FGAP - 8, ALIGN_CENTER);
       if (profiles_locked(p->id)) icon_draw("pf_lock", cx - 13, ny + text_line_height(NAMEPX) + 10, 26, col_mix(WHITE_A(120), WHITE_A(220), k)); }
-    hit_add(cx - FD / 2, ROWY - FD / 2, FD, FD + 90, hit_tile, hit_tile_act, i, 0);
+    if (W.mode == M_PICK) hit_add(cx - FD / 2, ROWY - FD / 2, FD, FD + 90, hit_tile, NULL, i, 0); /* (a click is OK: held, the editor) */
     gfx_opacity_pop(); }
   /* how to edit: hold OK on a face (the pencil, the remote's OK); it fades away on Add */
   { static Tween hA; float ha = fa(&hA, !is_add(W.sel)) * (W.modeAt > 0 ? 1 : stag(W.openAt, 0, 0.3f)); if (ha > 0.01f) { const char *hl = T("Hold OK"); float iw = 30, kw = key_hint(-9999, -9999, K_OK, hl, 0, 0), w = iw + 14 + kw, x = SB_W / 2 - w / 2, y = 880;

@@ -1,0 +1,27 @@
+/* tests/findline: the card of "Find a line", in every language that has its words and right to left: what the remote does
+   on it, and that its words stay inside. Given a folder, it writes it there */
+#include "svg.h"
+#include "words.h"
+#include <math.h>
+static int fails, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { if (++fails < 40) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } } while (0)
+static int lg; const char *T(const char *k) { for (int i = 0; i < NKEYS; i++) if (!strcmp(KEYS[i], k)) return WORDS[lg][i]; CHECK(0, "no words for %s", k); return k; }
+void gfx_shadow(float x, float y, float w, float h, float r, float b, uint32_t c) { (void)x; (void)y; (void)w; (void)h; (void)r; (void)b; (void)c; }
+int text_wrap_count(const char *s, float mw, int max, int px, int wt, float tr) { int n = (int)ceilf(text_width(s, px, wt, tr) / mw * 1.06f); return n < 1 ? 1 : n > max ? max : n; }
+static int cut; int text_draw_wrapped(const char *s, float x, float y, float mw, int max, int px, int wt, uint32_t c, float tr, int al, float lh) { int n = text_wrap_count(s, mw, max, px, wt, tr); if (text_width(s, px, wt, tr) > mw * max) cut++; if (al == ALIGN_START) al = rtlOn ? ALIGN_RIGHT : ALIGN_LEFT; const char *p = s;
+  for (int i = 0; i < n; i++) { char b[400]; size_t k = 0, sp = 0; while (p[k] && k < 390) { b[k] = p[k]; b[k + 1] = 0; if (p[k] == ' ') sp = k; if (cw_of(b, px, wt) > mw && sp) { k = sp; break; } k++; } if (i == n - 1) { snprintf(b, sizeof b, "%s", p); k = strlen(p); } else b[k] = 0; text_draw(b, x, y + i * lh, px, wt, c, 0, mw, al); p += k; while (*p == ' ') p++; } return n; }
+#define key kkey
+#include "ui/osk.c"
+#undef key
+#include "screens/findcard.c"
+static const char *dir; static char path_[400]; static const char *path(const char *n) { snprintf(path_, sizeof path_, "%s/%s-%s%s.svg", dir ? dir : "", n, LG[lg], rtlOn ? "-rtl" : ""); return dir ? path_ : NULL; }
+static void inside(const char *what, float x0, float x1, float y0, float y1) { int nt = 0; CHECK(!noff && !ncl, "%s: what it pushed", what); CHECK(!cut, "%s %s: words cut", what, LG[lg]); cut = 0; for (int i = 0; i < nbox; i++) if (box[i].what == 't') { nt++; CHECK(box[i].x >= x0 - 1 && box[i].x + box[i].w <= x1 + 1 && box[i].y >= y0 && box[i].y + box[i].h <= y1, "%s %s%s: words out (%.0f+%.0f, %.0f+%.0f)", what, LG[lg], rtlOn ? " rtl" : "", box[i].x, box[i].w, box[i].y, box[i].h); } CHECK(nt > 1, "%s: nothing written", what); }
+static void fshow(const char *n) { for (int i = 0; i < 60; i++) findcard_tick(1 / 60.0f); svg_open(path(n)); findcard_draw(); svg_close(); inside(n, 90, 1830, 200, 880); }
+static void type(const char *s) { for (; *s; s++) { int i = *s >= 'a' && *s <= 'z' ? *s - 'a' : -1, r = i < 0 ? 4 : i / 10, c = i < 0 ? 1 : i % 10; while (F.k.r < r) findcard_key(K_DOWN); while (F.k.r > r) findcard_key(K_UP); while (F.k.c < c) findcard_key(K_RIGHT); while (F.k.c > c) findcard_key(K_LEFT); findcard_key(K_OK); } }
+static void t_find(void) {
+  int to = rtlOn ? K_LEFT : K_RIGHT, from = rtlOn ? K_RIGHT : K_LEFT; Cue c[9]; char tx[9][120]; for (int i = 0; i < 9; i++) { snprintf(tx[i], 120, i == 2 ? "Dove sono finiti tutti quanti, e perch\xc3\xa9 nessuno me lo ha detto prima che arrivassimo fin qui?" : "Dove sono i soldi numero %d?", i); c[i] = (Cue){ 100 + i * 700, 102 + i * 700, tx[i] }; }
+  findcard_open(); CHECK(findcard_on() && findcard_what() == FINDT_WAIT, "open"); fshow("find-wait"); nudged = 0; while (F.k.c != (rtlOn ? 0 : 9)) findcard_key(to); findcard_key(to); CHECK(!F.side && nudged == 1, "nothing to go to yet"); findcard_text(c, 4, FINDT_PART); type("dove"); CHECK(!strcmp(F.q, "dove") && F.n == 4, "typed: %s, %d", F.q, F.n); fshow("find-part");
+  findcard_text(c, 9, FINDT_ALL); CHECK(F.n == 9 && !strcmp(F.q, "dove"), "the fuller text: the same words"); while (F.k.c != (rtlOn ? 0 : 9) && !F.side) findcard_key(to); findcard_key(to); CHECK(F.side && findcard_at() == 100, "across"); for (int i = 0; i < 6; i++) findcard_key(K_DOWN); CHECK(F.sel == 6 && F.top == 2, "down the list"); fshow("find"); CHECK(findcard_key(K_OK) == FINDCARD_GO && findcard_at() == 100 + 6 * 700, "there: %.0f", findcard_at());
+  findcard_text(c + 1, 8, FINDT_ALL); CHECK(F.side && findcard_at() == 100 + 6 * 700 && F.sel == 5, "still on the same line"); for (int i = 0; i < 6; i++) findcard_key(K_UP); CHECK(!F.sel && !F.top, "up"); findcard_key(from); CHECK(!F.side, "back to the letters"); CHECK(findcard_ptr(F.rx + 40, F.ry + RH * 1.5f, 1) == FINDCARD_GO && F.sel == 1, "the pointer"); CHECK(findcard_ptr(4, 4, 1) == FINDCARD_NONE, "beside it"); findcard_key(K_BACK); CHECK(!F.side && findcard_on(), "Back: the letters");
+  type("zz"); CHECK(!F.n, "nobody"); fshow("find-none"); for (int i = 0; i < 6; i++) CHECK(findcard_key(K_BACK) == FINDCARD_NONE, "Back deletes"); CHECK(!F.q[0] && findcard_key(K_BACK) == FINDCARD_CLOSE, "then closes"); findcard_text(NULL, 0, FINDT_NO); fshow("find-no"); CHECK(findcard_key(K_PLAYPAUSE) == FINDCARD_CLOSE, "play"); findcard_close(); for (int i = 0; i < 60; i++) findcard_tick(1 / 60.0f); nbox = 0; findcard_draw(); CHECK(!nbox && findcard_key(K_OK) == FINDCARD_NONE, "gone"); }
+int main(int argc, char **argv) { dir = argc > 1 && argv[1][0] ? argv[1] : NULL; for (lg = 0; lg < NLG; lg++) for (rtlOn = 0; rtlOn < 2; rtlOn++) { const char *d = dir; if ((strcmp(LG[lg], "it") || rtlOn) && !(rtlOn && !lg)) dir = NULL; t_find(); dir = d; } printf("%d checks, %d failed\n", checks, fails); return fails != 0; }

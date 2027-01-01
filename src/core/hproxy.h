@@ -23,6 +23,7 @@ void hproxy_tap_off(const char *localUrl);                    /* the tap let go 
 typedef struct { int indexed, outCh, dvIn, dvOut; double dur; char vcodec[16], path[96]; } HlsConvInfo;
 enum { HC_NOINDEX = 1, HC_DV81 = 2, HC_COPYAUDIO = 4 };          /* the file is known to have no Cues; profile 7 as 8.1; the audio track as it is */
 int  hls_conv_available(void);                                  /* the converter library is installed */
+void hls_conv_delay(double s);                                  /* the conversions started from now on: their sound this much later (earlier below 0) */
 void hls_conv_start(const char *url, int audioOrd, int flags);  /* audioOrd among the file's audio tracks (-1 the first DTS / TrueHD) */
 int  hls_conv_poll(char *url, size_t cap, char *why, size_t whyCap, HlsConvInfo *info); /* 0 opening, 1 ready (url to load), -1 failed (why) */
 void hls_conv_stop(void);

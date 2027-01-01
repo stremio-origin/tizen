@@ -237,11 +237,19 @@ static void evict(void) {
     Ent *e = find(old[i].id, 1); *e = old[i]; }
   free(old);
 }
+/* what the user wants translated (tmdb.h): the rest is emptied here, once, so no screen has to ask */
+static int noTitles, noPosters;
+static int pref_off(const char *k) { return !strcmp(store_get(k, "true"), "false"); }
+static void keep_wanted(Loc *l) {
+  if (noTitles) { l->name[0] = l->logo[0] = 0; for (int i = 0; i < l->pub.neps; i++) ((char *)l->eps[i].name)[0] = 0; }
+  if (noPosters) l->poster[0] = 0;
+}
 static void install(Job *j) {
   Ent *e = find(j->id, 1); if (!e) { loc_free(j->v); return; }
   if (j->err) { /* asked again in 5 min; a row's result already in stays */
     e->retryAt = app_now() + ERR_SEC; e->state = e->v ? S_READY : S_ERR; if (!j->light) e->fullAsked = 0; return; }
   if (j->none) { if (!e->v) e->state = S_READY; e->fullAsked = 0; if (!e->v) e->light = 0; return; } /* TMDB does not know it: the English stays */
+  keep_wanted(j->v);
   if (e->v && !e->v->pub.light && j->v->pub.light) { loc_free(j->v); e->state = S_READY; return; } /* a late row lookup never replaces a page's */
   loc_free(e->v); e->v = j->v; e->state = S_READY; if (!j->v->pub.light) e->fullAsked = 0; /* a page's lookup still on its way keeps the page waiting */
 }
@@ -250,7 +258,8 @@ static void drain(void) {
   if (!inited) tmdb_init(); /* on first use: nothing to start at launch */
   unsigned f = app_frame(); if (f == lastFrame) return; lastFrame = f;
   pthread_mutex_lock(&mu); int kg = phoneKeyGen != seenKeyGen; if (kg) { seenKeyGen = phoneKeyGen; snprintf(key, sizeof key, "%s", phoneKey); } pthread_mutex_unlock(&mu);
-  if (kg || resetReq || strcmp(tabLang, i18n_lang())) { resetReq = 0; snprintf(tabLang, sizeof tabLang, "%s", i18n_lang()); reset(); }
+  int nt = pref_off("tmdbTitles"), np = pref_off("tmdbPosters");
+  if (kg || resetReq || nt != noTitles || np != noPosters || strcmp(tabLang, i18n_lang())) { resetReq = 0; noTitles = nt; noPosters = np; snprintf(tabLang, sizeof tabLang, "%s", i18n_lang()); reset(); }
   if (nent > MAX_ENT) evict();
   if (!haveDone) return;
   pthread_mutex_lock(&mu); Job *list = done; done = NULL; haveDone = 0; pthread_mutex_unlock(&mu);
@@ -294,6 +303,8 @@ void tmdb_key_clear(void) { remove(keyPath); snprintf(key, sizeof key, "%s", bui
 int tmdb_builtin(void) { if (!inited) tmdb_init(); return builtin[0] != 0; }
 unsigned tmdb_generation(void) { drain(); return gen; }
 int tmdb_wanted(const char *id) { drain(); return key[0] && strcmp(i18n_lang(), "en") && is_imdb(id); }
+int tmdb_posters(void) { drain(); return !noPosters; }
+const char *tmdb_title_lang(void) { drain(); return noTitles ? "en" : i18n_lang(); }
 static Ent *ask(const char *type, const char *id, int light) {
   if (!tmdb_wanted(id)) return NULL;
   Ent *e = find(id, 1); if (!e) return NULL;

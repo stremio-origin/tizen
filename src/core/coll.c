@@ -80,6 +80,9 @@ static int have_tmdb(void) { char url[1200], hdr[480]; return tmdb_call("/config
 #define NCOLL 24
 typedef struct { Coll c; int state; double at, askAt; char lang[8]; int tid[COLL_MAXPART], ntid, extLeft; } CEnt; /* state 0 empty, 1 coming, 2 ready, 3 none; tid: TMDB's parts */
 static CEnt ce[NCOLL]; static int ceNext;
+/* a collection's words and pictures come in one language: the titles' (Settings > Language). "it~": its titles translated, its
+   posters not (each film's own, by its IMDb id) */
+static const char *ce_lang(void) { static char l[8]; const char *t = tmdb_title_lang(); snprintf(l, sizeof l, "%.6s%s", t, !tmdb_posters() && strcmp(t, "en") ? "~" : ""); return l; }
 static CEnt *ce_find(const char *key) { for (int i = 0; i < NCOLL; i++) if (ce[i].state && !strcmp(ce[i].c.key, key)) return &ce[i]; return NULL; }
 static void ce_key(const CEnt *e, char *k, size_t cap) { snprintf(k, cap, "coll2:%s:%s", e->c.key, e->lang); }
 static void ce_save(CEnt *e) {
@@ -176,7 +179,7 @@ static void on_tm(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len; TReq r = *(TReq *)ud; free(ud); tFly--; cJSON *j = st == 200 ? cJSON_Parse((const char *)body) : NULL;
   if (r.kind == T_FIND) { int k = map_find(r.ref); if (k >= 0 && map[k].st == M_TMDB) { MapE *m = &map[k]; const cJSON *mr = cJSON_GetArrayItem(js_arr(j, "movie_results"), 0);
       if (!j) m->st = st == 404 ? M_WD : M_RETRY; /* (no answer: again later; a 404: TMDB does not know it) */
-      else if (mr) { m->tmdb = (int)js_num(mr, "id", 0); tt_put(m->tmdb, m->id); char p[96]; snprintf(p, sizeof p, "/movie/%d?language=%s", m->tmdb, i18n_lang()); tm_push(T_MOVIE, p, m->id); }
+      else if (mr) { m->tmdb = (int)js_num(mr, "id", 0); tt_put(m->tmdb, m->id); char p[96]; snprintf(p, sizeof p, "/movie/%d?language=%s", m->tmdb, tmdb_title_lang()); tm_push(T_MOVIE, p, m->id); }
       else m->st = M_WD; } } /* (TMDB has it as no film: a franchise, perhaps) */
   else if (r.kind == T_MOVIE) { int k = map_find(r.ref); if (k >= 0 && map[k].st == M_TMDB) { MapE *m = &map[k]; const cJSON *bc = js_obj(j, "belongs_to_collection");
       if (!j) m->st = M_RETRY;
@@ -186,11 +189,12 @@ static void on_tm(int st, const unsigned char *body, size_t len, void *ud) {
       if (!j) { e->state = 0; ver++; } /* (no answer: asked again the next time it is wanted) */
       else { const char *nm = js_str(j, "name", ""), *ov = js_str(j, "overview", ""), *po = js_str(j, "poster_path", ""), *bd = js_str(j, "backdrop_path", "");
         if (*nm) snprintf(e->c.name, sizeof e->c.name, "%s", nm); if (*ov) snprintf(e->c.overview, sizeof e->c.overview, "%s", ov);
+        int own = strchr(e->lang, '~') != NULL; if (own) po = "";
         if (*po) snprintf(e->c.poster, sizeof e->c.poster, "https://image.tmdb.org/t/p/w342%s", po); if (*bd) snprintf(e->c.backdrop, sizeof e->c.backdrop, "https://image.tmdb.org/t/p/w1280%s", bd);
         e->ntid = 0; e->extLeft = 0; const cJSON *p;
         cJSON_ArrayForEach(p, js_arr(j, "parts")) { if (e->ntid >= COLL_MAXPART) break; int id = (int)js_num(p, "id", 0); if (id <= 0) continue;
           int i = e->ntid++; e->tid[i] = id; CollPart *x = &e->c.part[i]; memset(x, 0, sizeof *x); snprintf(x->type, sizeof x->type, "movie"); snprintf(x->name, sizeof x->name, "%s", js_str(p, "title", "")); x->year = atoi(js_str(p, "release_date", ""));
-          const char *pp = js_str(p, "poster_path", ""); if (*pp) snprintf(x->poster, sizeof x->poster, "https://image.tmdb.org/t/p/w342%s", pp);
+          const char *pp = js_str(p, "poster_path", ""); if (*pp && !own) snprintf(x->poster, sizeof x->poster, "https://image.tmdb.org/t/p/w342%s", pp);
           if (!tt_of(id)) { char ep[64]; snprintf(ep, sizeof ep, "/movie/%d/external_ids", id); tm_push(T_EXT, ep, e->c.key); } }
         ce_tm_done(e); } } } /* (ready now: the IMDb ids follow, ce_tt_came) */
   else if (r.kind == T_EXT) { int tid = atoi(r.path + 7); const char *tt = js_str(j, "imdb_id", ""); if (is_tt(tt)) tt_put(tid, tt); else if (j) tt_put(tid, "-");
@@ -211,18 +215,18 @@ int coll_of(const char *type, const char *imdb, char *key, size_t cap, const cha
   if (k >= 0 && map[k].st == M_NONE) return -1;
   if (k < 0 || map[k].st == M_RETRY) { MapE *m = map_add(imdb); if (!m) return 0; snprintf(m->type, sizeof m->type, "%s", type);
     if (film && have_tmdb()) { m->st = M_TMDB; char p[96];
-      if (m->tmdb > 0) { snprintf(p, sizeof p, "/movie/%d?language=%s", m->tmdb, i18n_lang()); tm_push(T_MOVIE, p, imdb); } /* (its TMDB id known from its details: no look-up) */
+      if (m->tmdb > 0) { snprintf(p, sizeof p, "/movie/%d?language=%s", m->tmdb, tmdb_title_lang()); tm_push(T_MOVIE, p, imdb); } /* (its TMDB id known from its details: no look-up) */
       else { snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", imdb); tm_push(T_FIND, p, imdb); } } else m->st = M_WD; }
   return 0;
 }
 const Coll *coll_get(const char *key) {
   if (!key || (key[0] != 't' && key[0] != 'w') || !key[1]) return NULL; map_load(); tts_load(); CEnt *e = ce_find(key);
-  if (e && e->state >= 2 && strcmp(e->lang, i18n_lang())) { e->state = 0; e = NULL; } /* (another language since: asked again) */
+  if (e && e->state >= 2 && strcmp(e->lang, ce_lang())) { e->state = 0; e = NULL; } /* (another language since: asked again) */
   if (e) return e->state == 2 ? &e->c : NULL;
-  e = &ce[ceNext]; ceNext = (ceNext + 1) % NCOLL; memset(e, 0, sizeof *e); snprintf(e->c.key, sizeof e->c.key, "%s", key); snprintf(e->lang, sizeof e->lang, "%s", i18n_lang());
+  e = &ce[ceNext]; ceNext = (ceNext + 1) % NCOLL; memset(e, 0, sizeof *e); snprintf(e->c.key, sizeof e->c.key, "%s", key); snprintf(e->lang, sizeof e->lang, "%s", ce_lang());
   if (ce_load(e)) { e->at = app_now(); return e->state == 2 ? &e->c : NULL; } /* kept from before */
   e->state = 1;
-  if (key[0] == 't') { char p[96]; snprintf(p, sizeof p, "/collection/%s?language=%s", key + 1, i18n_lang()); tm_push(T_COLL, p, key); }
+  if (key[0] == 't') { char p[96]; snprintf(p, sizeof p, "/collection/%s?language=%s", key + 1, tmdb_title_lang()); tm_push(T_COLL, p, key); }
   return NULL; /* (a franchise: asked of Wikidata from coll_pump, one at a time) */
 }
 int coll_known(const char *key) { if (!coll_get(key)) { CEnt *e = ce_find(key); return e && e->state == 3 ? -1 : 0; } return 1; }

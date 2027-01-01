@@ -35,6 +35,11 @@ void tmdb_key_clear(void);            /* "Remove the TMDB key" */
 /* changes whenever lookups start again (a key added or removed, another language): screens drop what they
    applied */
 unsigned tmdb_generation(void);
+/* Settings > Language: "Translated titles" (tmdbTitles: names, logos, episode names) and "Translated posters"
+   (tmdbPosters), both on unless set to "false". What is switched off comes back empty from every call below, as if TMDB
+   had no translation: the addon's own stays. Descriptions and genres are always translated. */
+int  tmdb_posters(void);              /* 0: posters stay the addons' own (nothing to wait for) */
+const char *tmdb_title_lang(void);    /* the language for lists TMDB names itself (a collection): the app's, "en" with titles off */
 int  tmdb_wanted(const char *id);     /* the UI is not English, there is a key, and it is an IMDb id */
 
 /* the title in the app's language: NULL while unknown (then it is asked for), when TMDB has nothing for it

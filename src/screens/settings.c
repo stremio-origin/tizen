@@ -158,16 +158,23 @@ static int addon_opts(void) {
    Trakt (ratings, their spread, people's comments); Language points here */
 static int tmdbOn, traktOn;
 /* Language's page is the list itself: every language a row in its own words (Auto with the TV's), the one in use
-   ticked, OK on one switches to it (the app redrawn in it, in the same place); Titles and descriptions last when the
-   build has no TMDB key of its own */
+   ticked, OK on one switches to it (the app redrawn in it, on that language's row). Above them what TMDB translates:
+   titles and posters, a switch each (in English there is nothing to translate); no key: where to add one */
 static int lang_opts(void) {
   tmdbOn = tmdb_has_key(); int n = 0;
+  if (tmdbOn && strcmp(i18n_lang(), "en")) {
+    set_s(&langS[n++], "tmdbTitles", "Translated titles", "Films, series and episodes named in the app\xe2\x80\x99s language. Off: as your addons name them", OO, 2, "true");
+    set_s(&langS[n++], "tmdbPosters", "Translated posters", "In the app\xe2\x80\x99s language, where there is one. Off: your addons\xe2\x80\x99 own", OO, 2, "true"); }
+  if (!tmdb_builtin()) set_act(&langS[n++], "__keys", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB (under Keys)" : "Only in English. Add a TMDB key under Keys");
   for (int i = 0; i < langOpt.nopts && n < 42; i++) { Setting *s = &langS[n++]; char k[24], lb[96]; snprintf(k, sizeof k, "__lang:%s", langOpt.opts[i].v);
     if (!strcmp(langOpt.opts[i].v, "auto")) snprintf(lb, sizeof lb, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))); else snprintf(lb, sizeof lb, "%s", langOpt.opts[i].lb);
     set_act(s, k, lb, ""); s->raw = 1; }
-  if (!tmdb_builtin()) set_act(&langS[n++], "__keys", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB (under Keys)" : "Only in English. Add a TMDB key under Keys");
   return n;
 }
+/* the rows above the languages come and go with the language: the focus stays on the one chosen */
+static int lang_row(int c, int i) { if (c < 0 || c >= ncat || cats[c].opts != langS) return i; const char *v = store_get("uiLang", "auto");
+  for (int j = 0; j < cats[c].n; j++) if (!strncmp(langS[j].k, "__lang:", 7) && !strcmp(langS[j].k + 7, v)) return j;
+  return i < cats[c].n ? i : cats[c].n - 1; }
 static int keys_opts(void) {
   int n = 0; tmdbOn = tmdb_has_key(); traktOn = trakt_has_key();
   if (!tmdb_builtin()) set_act(&keyS[n++], "__tmdb", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB. OK to change the key" : "Only in English. OK to add a TMDB key from your phone");
@@ -387,7 +394,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(store_get(k, ""), v)) return 0;
   if (!strcmp(k, "autoBest") && !strcmp(v, "true") && !best_on()) { if (!best_speed_busy()) { best_caps_probe(NULL, NULL); best_speed_run(on_speed, NULL); } return 1; } /* (on only once this TV's line is measured, as here) */
   if (!strcmp(k, "uiLang")) { store_set("uiLang", v); i18n_init(plat_asset_dir(), v); text_set_rtl(i18n_rtl()); text_gc(); board_invalidate(); /* the whole app in the phone's language, at once */
-    if (SCR == SCR_SET) { int c = S.cat, i = S.idx, z = S.zone; enter(NULL); S.cat = c; S.idx = i; S.zone = z == 2 ? 1 : z; show_cat(c, 0); S.enterAt = app_now() - 10; } return 1; }
+    if (SCR == SCR_SET) { int c = S.cat, i = S.idx, z = S.zone; enter(NULL); S.cat = c; S.idx = lang_row(c, i); S.zone = z == 2 ? 1 : z; show_cat(c, 0); S.enterAt = app_now() - 10; } return 1; }
   store_set(k, v); S.dirty = 1;
   if (!strcmp(k, "bingeWatch")) store_set("enableNextVideo", v);
   if (!strcmp(k, "p2pTcpOnly")) p2p_connections_changed();
@@ -412,7 +419,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) { sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, is_switch(o) ? 0.45f : 0.3f); } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "autoBest") && !strcmp(v, "true") && !best_on()) { if (!best_speed_busy()) { best_caps_probe(NULL, NULL); best_speed_run(on_speed, NULL); } return; }
   if (!strcmp(o->k, "uiLang")) { if (strcmp(v, store_get("uiLang", "auto"))) { store_set("uiLang", v); i18n_init(plat_asset_dir(), v); text_set_rtl(i18n_rtl()); text_gc(); board_invalidate();
-      int c = S.cat, i = S.idx, z = S.zone; enter(NULL); S.cat = c; S.idx = i; S.zone = z == 2 ? 1 : z; show_cat(c, 0); S.enterAt = app_now() - 10; } return; } /* the same place, in the new language */
+      int c = S.cat, i = S.idx, z = S.zone; enter(NULL); S.cat = c; S.idx = lang_row(c, i); S.zone = z == 2 ? 1 : z; show_cat(c, 0); S.enterAt = app_now() - 10; } return; } /* the same place, in the new language */
   store_set(o->k, v); S.dirty = 1;
   if (!strcmp(o->k, "defaultAudioTrack")) store_set("enableDefaultAudioTrack", strcmp(v, "orig") ? "true" : "false"); /* (a language: picked by itself; Original: the film's own. Kept for the phone's remote and older builds) */
   if (!strcmp(o->k, "playFromHome")) board_invalidate(); /* (Home's buttons come and go with it) */

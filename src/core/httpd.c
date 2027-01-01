@@ -36,7 +36,7 @@ static int (*keyFn)(const char *key), (*traktFn)(const char *key), (*tsFn)(const
 
 /* the pages speak the app's language: its translations of these, taken when a screen asks for the server
    (the server thread never reads the dictionaries, which a language change rebuilds) */
-static const char *PK[] = { "Search on TV", "Search on your TV", "What you type shows up on the TV as you type.", "Film or series", "Sent", "Can\xe2\x80\x99t reach the TV",
+static const char *PK[] = { "Search on TV", "Search on your TV", "Write on your TV", "What you type shows up on the TV as you type.", "Film or series", "Sent", "Can\xe2\x80\x99t reach the TV",
   "Titles and descriptions", "Titles and descriptions in your language", "Paste your TMDB API key (or API Read Access Token). Get one at", "It stays on your TV.",
   "API key", "Save", "Checking\xe2\x80\xa6", "Saved. You can close this page.", "TMDB didn\xe2\x80\x99t accept this key.",
   "Ratings and reviews", "Ratings and reviews from Trakt", "Paste your Trakt Client ID. To get one:", "open", "sign in, then Settings \xe2\x80\xba Your API Apps \xe2\x80\xba New Application. Any name; as the redirect URI paste",
@@ -99,14 +99,16 @@ static void head(Buf *b, const char *title) {
 }
 static void stale_page(Buf *b) { /* an old code (the app started again since), or a mistyped address: say so, not a bare error */
   head(b, pt("Search on TV")); b_s(b, "<h1>"); hx(b, pt("This code has changed. Scan the code on your TV again.")); b_s(b, "</h1></body></html>"); }
-static void search_page(Buf *b) {
-  head(b, pt("Search on TV")); b_s(b, "<h1>"); hx(b, pt("Search on your TV")); b_s(b, "</h1><p>"); hx(b, pt("What you type shows up on the TV as you type.")); b_s(b, "</p>");
-  b_s(b, "<input id=\"q\" autofocus autocomplete=\"off\" placeholder=\""); hx(b, pt("Film or series")); b_s(b, "\"><small id=\"s\"></small><script>"
+static double plainAt; /* a field that is not Search asked for words last (httpd_plain) */
+static void search_page(Buf *b) { int plain = plainAt > 0 && mono() - plainAt < 4;
+  head(b, pt(plain ? "Write on your TV" : "Search on TV")); b_s(b, "<h1>"); hx(b, pt(plain ? "Write on your TV" : "Search on your TV")); b_s(b, "</h1><p>"); hx(b, pt("What you type shows up on the TV as you type.")); b_s(b, "</p>");
+  b_s(b, "<input id=\"q\" autofocus autocomplete=\"off\" placeholder=\""); if (!plain) hx(b, pt("Film or series")); b_s(b, "\"><small id=\"s\"></small><script>"
     "var q=document.getElementById(\"q\"),s=document.getElementById(\"s\"),t=null;function send(){var x=new XMLHttpRequest();x.open(\"GET\",location.pathname+\"/q?text=\"+encodeURIComponent(q.value));"
     "var d=document.body;d.classList.remove(\"go\");void d.offsetWidth;d.classList.add(\"go\");" /* the glows sweep up towards the TV */
     "x.onload=function(){s.textContent="); js(b, pt("Sent")); b_s(b, ";};x.onerror=function(){s.textContent="); js(b, pt("Can\xe2\x80\x99t reach the TV")); b_s(b, ";};x.send();}"
     "setTimeout(function(){document.body.classList.add(\"go\");},250);" /* opened: the glows sweep up once, towards the TV */
     "q.addEventListener(\"input\",function(){clearTimeout(t);t=setTimeout(send,250);});q.addEventListener(\"keydown\",function(e){if(e.keyCode===13){clearTimeout(t);send();q.blur();}});</script>");
+  if (plain) { b_s(b, "</body></html>"); return; } /* (no link to play from there) */
   /* a playback link: pasted here, it plays on the TV at once (a stream address or a magnet link) */
   b_s(b, "<p style=\"margin-top:28px\">"); hx(b, pt("Or paste your playback link: it plays on the TV right away.")); b_s(b, "</p>");
   b_s(b, "<input id=\"l\" dir=\"ltr\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" inputmode=\"url\" placeholder=\"https://\xe2\x80\xa6  /  magnet:?\xe2\x80\xa6\"><button id=\"pl\">"); hx(b, pt("Play on TV")); b_s(b, "</button><small id=\"ls\"></small><script>"
@@ -307,6 +309,7 @@ int httpd_note(int since, char *out, size_t cap) { pthread_mutex_lock(&mu); int 
 int httpd_typed(int since, char *out, size_t cap) {
   pthread_mutex_lock(&mu); int s = typed.seq; if (s > since && out && cap) snprintf(out, cap, "%s", typed.text); pthread_mutex_unlock(&mu); return s;
 }
+void httpd_plain(void) { pthread_mutex_lock(&mu); plainAt = mono(); pthread_mutex_unlock(&mu); }
 unsigned httpd_hits(void) { pthread_mutex_lock(&mu); unsigned h = hits; pthread_mutex_unlock(&mu); return h; }
 void httpd_set_key_handler(int (*fn)(const char *key)) { pthread_mutex_lock(&mu); keyFn = fn; pthread_mutex_unlock(&mu); }
 void httpd_set_trakt_handler(int (*fn)(const char *key)) { pthread_mutex_lock(&mu); traktFn = fn; pthread_mutex_unlock(&mu); }

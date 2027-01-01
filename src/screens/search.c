@@ -192,11 +192,12 @@ static void cat_go(void) {
 /* the QR for typing on the phone, and what arrives from it (asked only while Search is up) */
 static void phone_ask(void) { if (S.qrOk) { httpd_start(); return; } S.qrAt = app_now(); S.qrOk = httpd_url("", S.qrUrl, sizeof S.qrUrl); }
 static void phone_tick(void) {
-  double now = app_now();
+  double now = app_now(); static int under; if (app_overlay) under = 1; /* (a card over Search takes what the phone types: a profile's name became the search) */
   if (!S.qrOk && now - S.qrAt >= 2.5) phone_ask(); /* no network address yet: again in a moment */
   { static double keepAt; if (S.qrOk && now - keepAt > 20) { keepAt = now; char u[300]; if (httpd_url("", u, sizeof u) && strcmp(u, S.qrUrl)) snprintf(S.qrUrl, sizeof S.qrUrl, "%s", u); } } /* while the code shows: the server kept up, the code following the TV's address and port */
   if (!S.qrOk || now - S.typedAt < 2) return; S.typedAt = now;
   char t[2100]; int sq = httpd_typed(S.seqKnown ? S.seq : 0, t, sizeof t);
+  if (under) { under = app_overlay != NULL; S.seqKnown = 1; S.seq = sq; return; }
   if (!S.seqKnown) { S.seqKnown = 1; S.seq = sq; return; } /* what was typed before this visit stays out */
   if (sq > S.seq) { S.seq = sq; S.phone = 1; app_glow_kick(); if (is_link(t)) { link_set(t); return; } S.link[0] = 0; snprintf(S.q, sizeof S.q, "%.40s", t); S.livePending = 0; live(); }
 }

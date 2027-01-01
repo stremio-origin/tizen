@@ -18,6 +18,7 @@ void httpd_url_shown(const char *url, char *out, size_t cap);
 /* text typed on the phone: the latest sequence number; when it is past `since`, the text (at most 80
    characters) is copied out */
 int  httpd_typed(int since, char *out, size_t cap);
+void httpd_plain(void); /* said again and again while a field that is not Search waits for words: the page then speaks of writing, not of films, for a few seconds more */
 /* the Share logs note typed on the phone (the "/note" page, 140 characters at most): the latest sequence number; when
    it is past `since`, the note is copied out */
 int  httpd_note(int since, char *out, size_t cap);

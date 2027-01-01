@@ -18,6 +18,7 @@
 #include "ui/orbs.h"
 #include "ui/icon.h"
 #include "ui/osk.h"
+#include "ui/phonetype.h"
 #include "ui/sound.h"
 #include "ui/widgets.h"
 #include "platform/plat.h"
@@ -77,7 +78,8 @@ static void set_mode(int m) { if (W.mode != m) { W.prev = W.mode; W.mode = m; W.
 static float xf_t(void) { return ease_apply(EASE_CSS_EASE, clampf((float)((app_now() - W.modeAt) / XF), 0, 1)); }
 static float fa(Tween *t, int on) { tween_to(t, on ? 1.0f : 0.0f, on ? 0.16f : 0.22f, EASE_OUT); tween_tick(t, app_dt()); return t->v; } /* (a focus, in place: in quickly, out a touch slower) */
 /* ---- opening, closing ---- */
-static void start_text(int on) { if (plat_text_input()) { if (on) SDL_StartTextInput(); else SDL_StopTextInput(); } else if (on) osk_open(&W.osk); else osk_close(&W.osk); W.typing = on; }
+static PhoneType nameFrom; /* the name, typed on the phone */
+static void start_text(int on) { if (plat_text_input()) { if (on) SDL_StartTextInput(); else SDL_StopTextInput(); } else if (on) { osk_open(&W.osk); phonetype_open(&nameFrom); } else osk_close(&W.osk); W.typing = on; }
 static void open_page(int mode) {
   if (!W.open) { memset(&W.grow, 0, sizeof W.grow); W.openAt = app_now(); tween_set(&W.in, 0); orbs_place(&W.co, 0, 1.8f); uint32_t g = face_glow(0, profiles_at(0)->pal); W.glow[0] = (g >> 16) & 255; W.glow[1] = (g >> 8) & 255; W.glow[2] = g & 255; }
   W.open = 1; W.closing = 0; W.choosing = 0; W.mode = W.prev = mode; W.modeAt = 0; W.holding = 0; tween_to(&W.in, 1, 0.45f, EASE_OUT); tween_set(&W.modeK, 0); tween_to(&W.modeK, 1, 0.4f, EASE_OUT);
@@ -225,6 +227,7 @@ static void text_in(const char *u) {
 static int origin(float *x, float *y) { if (W.mode == M_PICK) { *x = tile_x(W.sel); *y = ROWY; return 1; } if (W.mode == M_LOCK) { *x = (float)W.pad; *y = 700; return 1; } *x = (float)(W.row * 100 + W.gsel); *y = W.sub ? 1 : 0; return 1; }
 
 static void tick(float dt) {
+  { char t[61]; if (W.open && W.typing && !plat_text_input() && phonetype_tick(&nameFrom, t, sizeof t)) profiles_short(t, W.name, sizeof W.name); } /* (8 characters at most, as the letters) */
   if (W.choosing && W.chooseAt == 0 && !profiles_switching()) choose_go();
   tween_tick(&W.in, dt); tween_tick(&W.modeK, dt); tween_tick(&W.manK, dt); tween_tick(&W.squint, dt); tween_tick(&W.subK, dt); timer_tick(&W.shake, dt); nudge_tick(&W.nudge, dt); osk_tick(&W.osk, dt);
   orbs_step(&W.co, dt, 0, W.closing ? 1.6f : 1 + (1 - W.in.v) * 0.8f, 2.6f);
@@ -347,7 +350,8 @@ static void draw_edit(int outgoing) {
       if (faces) face_draw(face_starters[i], W.pal, x, y, cd, NULL, 1); else { uint32_t gc; face_colors(i, &gc, NULL); gfx_circle(x, y, cd / 2, gc); }
       hit_add(x - c / 2, y - c / 2, c, c, hit_cell, NULL, i, 0); }
     gfx_opacity_pop(); }
-  if (W.osk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&W.osk, SB_W / 2 - kw / 2, SB_H - osk_height() - 50 + (1 - W.osk.a.v) * 40, kw); } }
+  if (W.osk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&W.osk, SB_W / 2 - kw / 2, SB_H - osk_height() - 50 + (1 - W.osk.a.v) * 40, kw);
+    float pw = (SB_W - kw) / 2 - 48 - 40; if (W.typing) { gfx_opacity_push(W.osk.a.v); phonetype_draw(&nameFrom, rtl ? 40 : SB_W / 2 + kw / 2 + 48, SB_H - 50 - PHONETYPE_H, pw); gfx_opacity_pop(); } } }
 static void draw_(void);
 static void draw(void) { if (!W.open) return; int lv = gfx_live_shapes(1); draw_(); gfx_live_shapes(lv); } /* (its rings and shadows grow and move with the faces) */
 static void draw_(void) {

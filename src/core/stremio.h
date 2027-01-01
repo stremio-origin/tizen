@@ -154,4 +154,6 @@ int  sb_disc_types(char (*out)[16], int max);
 int  sb_disc_cats(const char *type, CatalogDef *out, char (*addon)[64], int max);
 int  sb_disc_cat_genres(const CatalogDef *d, char (*out)[48], int max, int *required);
 void sb_disc_with_genre(CatalogDef *d, const char *genre);
+int  sb_disc_cat_ok(const cJSON *cat);                   /* a catalog Discover offers (titles, and nothing needed that is not chosen for it) */
+int  sb_disc_def_at(int ai, int ci, const char *genre, CatalogDef *d); /* a catalog by its places in the addon list and in the addon (0: gone, or its addon off) */
 #endif

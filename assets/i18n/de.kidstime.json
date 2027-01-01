@@ -1,0 +1,12 @@
+{
+ "Time a day": "Zeit pro Tag",
+ "No limit": "Kein Limit",
+ "Give the main profile a lock, or anyone can change this": "Gib dem Hauptprofil eine Sperre, sonst kann das jeder ändern",
+ "Minutes left for today: {n}": "Verbleibende Minuten für heute: {n}",
+ "That’s all for today": "Das war’s für heute",
+ "Today’s {time} of films and series are over. Tomorrow there is as much again.": "Die Zeit für Filme und Serien ({time}) ist für heute um. Morgen gibt es wieder so viel.",
+ "All right": "In Ordnung",
+ "{n} more minutes": "Noch {n} Minuten",
+ "{n} more minutes, for today": "Noch {n} Minuten, für heute",
+ "The main profile needs a lock first: without it anyone could add time": "Erst braucht das Hauptprofil eine Sperre: Sonst könnte jeder Zeit hinzufügen"
+}

@@ -10,12 +10,15 @@
 #include "ui/widgets.h"
 #include "ui/img.h"
 #include "screens/sheet.h"
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "core/hit.h"
 #include "core/net.h"
 #include "core/coll.h"
 #include "core/taste.h"
+#include "core/kids.h"
 
 #define COLS 6
 static struct { DetailParams p; ItemList items; int idx; char title[300], sub[200]; int loading, empty, person, coll, pendTmdb; double pendAt; unsigned collVer; char from[16], ckey[24]; double loadT0; struct { float x, y; int shown; Timer1 pop; } ring; Tween gridY; Timer1 fade; Nudge nudge; unsigned gen; } G;
@@ -23,11 +26,25 @@ static struct { DetailParams p; ItemList items; int idx; char title[300], sub[20
 typedef struct { char id[16], type[8], name[128]; } PT;
 typedef struct { char who[16]; int n; PT t[MAXPT]; } PersonMem;
 static PersonMem pmem[8]; static int pmemN;
+/* a Kids profile: these lists carry no genres. Each title's page is asked, a few at a time, and the ones for children come
+   in as they answer, in the list's own order */
+static ItemList kidL; static unsigned char kidSt[64]; static int kidOut; static double kidT; static unsigned kidGen; /* kidSt: 0 to ask, 1 asked, 2 known */
+static void kid_show(void) {
+  char f[SB_ID] = ""; if (G.idx < G.items.n) snprintf(f, sizeof f, "%s", G.items.items[G.idx].id); int had = G.items.n, left = 0; itemlist_clear(&G.items); G.items.items = calloc((size_t)kidL.n + 1, sizeof(Item)); G.items.n = 0; G.idx = 0; if (!G.items.items) return;
+  for (int i = 0; i < kidL.n; i++) { left |= kidSt[i] < 2; if (kidL.items[i].kg != KG_KIDS) continue; if (f[0] && !strcmp(kidL.items[i].id, f)) G.idx = G.items.n; G.items.items[G.items.n++] = kidL.items[i]; }
+  G.loading = !G.items.n && left; G.empty = !G.items.n && !left; if (!had && G.items.n) timer_start(&G.fade, 0.3f); G.ring.shown = 0; }
+static void on_kid(cJSON *m, void *ud) { uintptr_t t = (uintptr_t)ud; int i = (int)(t & 63); if ((t >> 6) != (kidGen & 0xffffff) || i >= kidL.n || SCR != SCR_SIM) return;
+  if (kidSt[i] == 1 && kidOut > 0) kidOut--; kidSt[i] = 2; kidL.items[i].kg = kids_class_meta(m); kid_show(); }
+static void kid_take(void) { if (!kids_on()) return; itemlist_clear(&kidL); kidL = G.items; memset(&G.items, 0, sizeof G.items); if (kidL.n > 64) kidL.n = 64; kidGen++; kidOut = 0; memset(kidSt, 0, sizeof kidSt);
+  for (int i = 0; i < kidL.n; i++) if (!sb_is_imdb(kidL.items[i].id)) kidSt[i] = 2; kid_show(); } /* (its id still on its way: the list is given again with it) */
+static void kid_tick(void) { if (!kidL.n || (!G.person && !G.coll)) return;
+  if (kidOut && app_now() - kidT > 10) { for (int i = 0; i < kidL.n; i++) if (kidSt[i] == 1) kidSt[i] = 2; kidOut = 0; kid_show(); } /* (pages that never answer) */
+  for (int i = 0; i < kidL.n && kidOut < 4; i++) if (!kidSt[i]) { kidSt[i] = 1; kidOut++; kidT = app_now(); sb_meta(kidL.items[i].type, kidL.items[i].id, on_kid, (void *)(uintptr_t)(((uintptr_t)(kidGen & 0xffffff) << 6) | (uintptr_t)i)); } }
 static void person_show(const PersonMem *m) {
   itemlist_clear(&G.items); G.items.items = calloc(MAXPT, sizeof(Item)); G.items.n = 0;
   for (int i = 0; i < m->n; i++) { Item *it = &G.items.items[G.items.n++]; snprintf(it->id, sizeof it->id, "%s", m->t[i].id); snprintf(it->type, sizeof it->type, "%s", m->t[i].type); snprintf(it->name, sizeof it->name, "%s", m->t[i].name);
     snprintf(it->poster, sizeof it->poster, "https://images.metahub.space/poster/small/%s/img", m->t[i].id); }
-  G.loading = 0; G.empty = G.items.n == 0; timer_start(&G.fade, 0.3f); G.idx = 0; G.ring.shown = 0;
+  G.loading = 0; G.empty = G.items.n == 0; timer_start(&G.fade, 0.3f); G.idx = 0; G.ring.shown = 0; kid_take();
 }
 static void on_person(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len; if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM) return;
@@ -63,6 +80,7 @@ static void sim_merge(void) {
   for (int i = 0; i < simG.n; i++) ADD(&simG.items[i]);
   for (int i = 0; i < simC.n && G.items.n < (simG.n ? 30 : 40); i++) ADD(&simC.items[i]);
   #undef ADD
+  kids_filter_list(&G.items); /* (a Kids profile: only titles for children, the collection's films too) */
   G.loading = 0; G.empty = G.items.n == 0; if (!had) { timer_start(&G.fade, 0.3f); G.idx = 0; } else { G.idx = 0; for (int i = 0; i < G.items.n; i++) if (!strcmp(G.items.items[i].id, focusId)) G.idx = i; } G.ring.shown = 0; }
 static void on_sim(ItemList *l, void *ud) { if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM) { if (l) itemlist_free(l); return; } itemlist_clear(&simG); if (l) { simG = *l; free(l); } simGot = 1; sim_merge(); }
 static void on_cat(ItemList *l, int cached, void *ud) {
@@ -94,12 +112,13 @@ static void coll_show(void) {
   { char n[16]; snprintf(n, sizeof n, "%d", c->n); int y0 = c->n ? c->part[0].year : 0, y1 = c->n ? c->part[c->n - 1].year : 0; char yr[24] = ""; if (y0 && y1 && y1 != y0) snprintf(yr, sizeof yr, "  ·  %d\xe2\x80\x93%d", y0, y1); else if (y0) snprintf(yr, sizeof yr, "  ·  %d", y0);
     int nf = 0; for (int i = 0; i < c->n; i++) if (strcmp(c->part[i].type, "series")) nf++; /* (films alone: "8 films"; with shows: "6 titles") */
     snprintf(G.sub, sizeof G.sub, "%s%s", nf == c->n ? T1("{n} films", "n", n) : T1("{n} titles", "n", n), yr); }
+  if (kids_on()) { G.idx = 0; kid_take(); if (c->backdrop[0]) bg_set(c->backdrop, 0, c->poster); return; }
   if (was) { if (G.idx >= G.items.n) G.idx = G.items.n ? G.items.n - 1 : 0; return; }
   G.loading = 0; G.empty = G.items.n == 0; timer_start(&G.fade, 0.3f); G.idx = first >= 0 ? first : 0; G.ring.shown = 0;
   if (c->backdrop[0]) bg_set(c->backdrop, 0, c->poster);
 }
 static void enter(const void *pp) {
-  if (pp) G.p = *(const DetailParams *)pp; G.gen++; itemlist_clear(&G.items); G.idx = 0; G.loading = 1; G.loadT0 = app_now(); G.empty = 0; G.ring.shown = 0; tween_set(&G.gridY, 0);
+  if (pp) G.p = *(const DetailParams *)pp; G.gen++; kidGen++; kidOut = 0; itemlist_clear(&kidL); itemlist_clear(&G.items); G.idx = 0; G.loading = 1; G.loadT0 = app_now(); G.empty = 0; G.ring.shown = 0; tween_set(&G.gridY, 0);
   G.person = !strcmp(G.p.it.type, "person"); G.coll = !strcmp(G.p.it.type, "collection"); G.sub[0] = 0;
   if (G.coll) { snprintf(G.ckey, sizeof G.ckey, "%s", G.p.it.id + 5); G.loadT0 = app_now(); G.collVer = 0; snprintf(G.from, sizeof G.from, "%s", G.p.it.videoId); snprintf(G.title, sizeof G.title, "%s", G.p.it.name[0] ? G.p.it.name : T("Collection")); coll_show(); return; }
 
@@ -126,7 +145,7 @@ static int key(int k) {
 static void logos_ahead(void) { static double at0; double now = app_now(); if (now - at0 < 0.5) return; at0 = now;
   for (int i = G.idx - COLS; i <= G.idx + COLS; i++) { if (i < 0 || i >= G.items.n) continue; char lu[512]; sb_logo_of(&G.items.items[i], lu, sizeof lu); if (lu[0]) img_prefetch_pri(lu, 520, 175); } }
 static void tick(float dt) {
-  coll_show(); logos_ahead();
+  coll_show(); kid_tick(); logos_ahead();
   if (!G.person && !G.coll && catGot && !simGot && catAt > 0 && app_now() - catAt > 2.5) { catAt = 0; sim_merge(); } /* (the graph slow: the genre list now; its answer replaces it when it comes) */
   if (G.pendTmdb) { if (app_now() - G.pendAt > 15) G.pendTmdb = 0; else for (int i = 0; i < G.items.n; i++) { const Coll *c = coll_get(G.ckey); if (!c) break; for (int k = 0; k < c->n; k++) if (c->part[k].tmdb == G.pendTmdb && c->part[k].id[0]) { Item it = G.items.items[i]; for (int q = 0; q < G.items.n; q++) if (!strcmp(G.items.items[q].id, c->part[k].id)) it = G.items.items[q]; G.pendTmdb = 0; open_it(&it); return; } break; } } /* (a film picked before its id came) */
   timer_tick(&G.ring.pop, dt); tween_tick(&G.gridY, dt); timer_tick(&G.fade, dt); nudge_tick(&G.nudge, dt);

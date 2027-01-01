@@ -7,6 +7,7 @@
 #include "core/live.h"
 #include "core/store.h"
 #include "core/homeslots.h"
+#include "core/kids.h"
 #include "ui/livewall.h"
 #include "screens/livepeek.h"
 #include "screens/saver.h"
@@ -60,7 +61,7 @@ typedef struct { char title[96]; ItemList items; int col, wide, lcat, label, hid
   Item *gone; short goneIdx[8]; int ngone, opening; double goneAt, openAt; float goneOff; /* cards just taken out: fading and shrinking where they stood (the row's scroll then) as the rest glide into their places; opening: a row just come, growing in */
   CardPrep *cp; unsigned char *cpSt; int ncp; unsigned cpGen, cpLg; int pf[3][2]; unsigned char pfWait[3];
   /* a catalog that pages: where its next page starts (the items its addon sent so far), one page asked at a time */
-  CatalogDef def; int hasDef, skipAt, skipAlt, more, paging; double pageAt; int retries; double retryAt;
+  CatalogDef def; int hasDef, skipAt, skipAlt, more, paging, dry; /* dry: pages in a row with nothing to show (a Kids profile) */ double pageAt; int retries; double retryAt;
   unsigned char shape, answered, cpLand, home, ukSet, dim; Tween uk, fc; } Row; /* (dim: hidden by the person, made and shown dimmed only while Arrange rows is open) */ /* shape: a layout's own (SH_*); answered: its catalog has answered; cpLand: its cards prepared with landscape art; home: one of Home's rows (its layout applies); uk: Unfold's opening (0 compact, 1 the stage); fc: the column its unit is at, as drawn (gliding from card to card) */ /* skipAlt: the offset to try instead when the first next page brought nothing new (an addon that pages only by its page size) */
 #define NFEAT 12 /* (For you's picks, or the trending titles when there are none yet) */
 /* what the hero shows: put in while it is invisible, all together */
@@ -244,6 +245,8 @@ static void *tok(Board *b, int row) { return (void *)(uintptr_t)(((uintptr_t)(b 
 /* #116: a catalog row most of whose items the addon gives as landscape (posterShape) is drawn with 16:9 cards */
 static void row_lcat(Row *r) { int ln = 0; for (int i = 0; i < r->items.n; i++) if (r->items.items[i].shape == 1) ln++; r->lcat = r->items.n > 0 && ln * 2 > r->items.n; }
 static int first_visible_row(Board *b, int from, int dir);
+static void on_page(ItemList *l, int more, void *ud);
+static void row_next(Board *b, int row) { Row *r = &b->rows[row]; if (r->paging || !r->more) return; r->paging = 1; sb_catalog_page(&r->def, r->skipAt, on_page, tok(b, row)); }
 static void on_catalog(ItemList *l, int cached, void *ud) {
   (void)cached; uintptr_t t = (uintptr_t)ud; Board *b = &boards[(t >> 31) & 1]; int row = t & 127; unsigned gen = (t >> 7) & 0xffffff;
   if ((b->gen & 0xffffff) != gen || row >= b->n) { itemlist_free(l); return; }
@@ -252,10 +255,11 @@ static void on_catalog(ItemList *l, int cached, void *ud) {
       fprintf(stderr, "[home] %s: no answer, asked again in %.0f s\n", r0->title, W[r0->retries - 1]); return; } }
   Row *r = &b->rows[row]; row_clear(r); r->items = *l; free(l); r->locAt = 0; r->answered = 1;
   row_lcat(r);
-  r->skipAt = got; r->skipAlt = r->items.total > got ? r->items.total : 0; r->more = r->hasDef && r->def.skip && r->items.n > 0; r->paging = 0; /* the next page from where the row stopped (16 kept of 100: asked from 100, titles 17-100 never showed), from the page's end if the addon only pages by its size */
+  r->skipAt = got; r->skipAlt = r->items.total > got ? r->items.total : 0; r->more = r->hasDef && r->def.skip && got > 0; r->paging = 0; r->dry = 0; /* the next page from where the row stopped (16 kept of 100: asked from 100, titles 17-100 never showed), from the page's end if the addon only pages by its size */
   r->hidden = r->items.n == 0; if (r->col >= r->items.n) r->col = r->items.n ? r->items.n - 1 : 0;
   if (r->hidden && b->rowIdx == row) { int v = first_visible_row(b, row + 1, 1); if (v < 0) v = first_visible_row(b, row - 1, -1); if (v >= 0) b->rowIdx = v; } /* (the focused row came back empty, a list asked again in place: the focus never left on a hidden row) */
   if (cur() == b) { slide_row(r); b->heroPending = b->heroPending || (b->rowIdx == row); if (b->rowIdx == row && !b->heroPending) { b->heroAt = app_now(); b->heroPending = 1; } }
+  if (r->hidden) row_next(b, row); /* (all of its first page left out: the row comes with the next one that has something) */
 }
 static int fits_below(Board *b, int vi, int i);
 static void lay_shapes(Board *b);
@@ -302,7 +306,8 @@ static void hero_soon(Board *b, int ms);
    the listing only grows at its end (a member's next titles wait until every member with more has answered) */
 #define DMEM 4
 static struct { CatalogDef def; ItemList all; int more, paging, skipAt; double pageAt; unsigned gen;
-  CatalogDef m[DMEM]; int nm; ItemList part[DMEM]; int used[DMEM], has[DMEM], mMore[DMEM], mSkip[DMEM], mWait[DMEM]; double askAt; } DS;
+  CatalogDef m[DMEM]; int nm; ItemList part[DMEM]; int used[DMEM], has[DMEM], mMore[DMEM], mSkip[DMEM], mWait[DMEM]; double askAt; int dry, fill; } DS; /* dry: pages in a row with nothing to show; fill: those asked by itself to have two lines */
+static void disc_fill(void);
 static void disc_merge(void);
 static void on_disc_page1(ItemList *l, int more, void *ud);
 #define DUD(i) ((void *)(uintptr_t)(((DS.gen & 0x0fffffffu) << 4) | (unsigned)(i)))
@@ -322,13 +327,13 @@ static void disc_grid(Board *b) {
     else tween_set(&r->a, 0); } /* a new line fades in as it comes into view, never a pop */
 }
 static void on_disc(ItemList *l, int cached, void *ud) {
-  (void)cached; int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } taste_hide_list(l);
+  (void)cached; int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } int got = l->n; taste_hide_list(l);
   if (DS.nm == 1) { /* one catalog: its answer is the listing (its fresh answer replaces its kept one), as before */
-    itemlist_clear(&DS.all); itemlist_clear(&DS.part[0]); DS.used[0] = 0; DS.all = *l; free(l); DS.has[0] = 1; DS.mSkip[0] = DS.all.total > DS.all.n ? DS.all.total : DS.all.n; DS.mMore[0] = DS.m[0].skip && DS.all.n > 0; DS.more = DS.mMore[0]; DS.paging = 0;
-    Board *b = &boards[1]; disc_grid(b); if (cur() == b) hero_soon(b, 0); return; }
+    itemlist_clear(&DS.all); itemlist_clear(&DS.part[0]); DS.used[0] = 0; DS.all = *l; free(l); DS.has[0] = 1; DS.mSkip[0] = DS.all.total > got ? DS.all.total : got; DS.mMore[0] = DS.m[0].skip && got > 0; DS.more = DS.mMore[0]; DS.paging = 0;
+    Board *b = &boards[1]; disc_grid(b); if (cur() == b) hero_soon(b, 0); disc_fill(); return; }
   if (DS.has[mi] && DS.used[mi]) { itemlist_free(l); return; } /* (several: a fresh answer after the kept one is used only if nothing of it shows yet) */
-  itemlist_clear(&DS.part[mi]); DS.part[mi] = *l; free(l); DS.has[mi] = 1; DS.mSkip[mi] = DS.part[mi].total > DS.part[mi].n ? DS.part[mi].total : DS.part[mi].n; DS.mMore[mi] = DS.m[mi].skip && DS.part[mi].n > 0;
-  disc_merge(); return;
+  itemlist_clear(&DS.part[mi]); DS.part[mi] = *l; free(l); DS.has[mi] = 1; DS.mSkip[mi] = DS.part[mi].total > got ? DS.part[mi].total : got; DS.mMore[mi] = DS.m[mi].skip && got > 0;
+  disc_merge(); disc_fill(); return;
 }
 static void on_disc_page(ItemList *l, int more, void *ud) {
   int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } DS.mWait[mi] = 0;
@@ -337,14 +342,14 @@ static void on_disc_page(ItemList *l, int more, void *ud) {
     if (g) { p->items = g; memcpy(p->items + p->n, l->items, sizeof(Item) * (size_t)l->n); p->n += l->n; }
     DS.mSkip[mi] += got; if (!got || !more) DS.mMore[mi] = 0; itemlist_free(l); }
   int w = 0; for (int i = 0; i < DS.nm; i++) w |= DS.mWait[i]; if (!w) DS.paging = 0;
-  disc_merge();
+  disc_merge(); disc_fill();
 }
 static void on_disc_page1(ItemList *l, int more, void *ud) { /* one catalog: its next page at the listing's end, as before */
-  int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } DS.paging = 0; if (!l) { DS.pageAt = app_now() + 10; return; } int got0 = l->n; taste_hide_list(l);
+  int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } DS.paging = 0; if (!l) { DS.pageAt = app_now() + 10; return; } int got0 = l->n, cut = taste_hide_list(l);
   int got = got0, add = 0; Item *g = realloc(DS.all.items, (size_t)(DS.all.n + l->n + 1) * sizeof(Item)); /* (got: as the addon sent it, for its next page) */
   if (g) { DS.all.items = g; for (int i = 0; i < l->n; i++) { int dup = 0; for (int k = 0; k < DS.all.n && !dup; k++) dup = !strcmp(DS.all.items[k].id, l->items[i].id); if (!dup && l->items[i].id[0]) { DS.all.items[DS.all.n++] = l->items[i]; add++; } } }
-  itemlist_free(l); DS.mSkip[0] += got; if (!got || !add || !more || DS.all.n >= (MAXROWS - 2) * grid_n()) DS.more = 0;
-  disc_grid(&boards[1]);
+  itemlist_free(l); DS.mSkip[0] += got; if (add) DS.dry = 0; if (!got || (!add && (!cut || ++DS.dry > 5)) || !more || DS.all.n >= (MAXROWS - 2) * grid_n()) DS.more = 0;
+  disc_grid(&boards[1]); disc_fill();
 }
 /* the members' titles into the listing, in turn, each once: only as far as every member that still has titles (or
    more to come) can give one, so nothing already shown moves */
@@ -366,6 +371,8 @@ static void disc_more(Board *b) { if (b->kind != 1 || !DS.more || DS.paging || a
   if (DS.nm == 1) { DS.paging = 1; sb_catalog_page(&DS.m[0], DS.mSkip[0], on_disc_page1, DUD(0)); return; }
   int asked = 0; for (int i = 0; i < DS.nm; i++) if (DS.mMore[i] && DS.used[i] >= DS.part[i].n - grid_n()) { DS.mWait[i] = 1; asked = 1; sb_catalog_page(&DS.m[i], DS.mSkip[i], on_disc_page, DUD(i)); } /* (the members running low) */
   DS.paging = asked; }
+/* hardly a line to show (a Kids profile): its next pages by themselves */
+static void disc_fill(void) { Board *b = &boards[1]; int f = 0; while (f < b->n && !b->rows[f].filt) f++; if (f >= b->n || !DS.more || DS.paging || DS.all.n >= 2 * grid_n() || DS.fill >= 6) return; DS.fill++; disc_more(b); }
 /* Under All: every type's catalogs, one entry for the same catalog of one addon across types (its name and addon the
    same), its members the types that have it; in the order the types come (films, series, the rest) */
 #define DGRP 48
@@ -411,7 +418,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
   for (int i = 0; i < b->n; i++) row_clear(&b->rows[i]); b->n = 0; b->gen++;
   if (disc) { Row *f = row_add(b, "", 0, 0); if (f) { f->filt = 1; f->hidden = 0; } } /* Discover: the filter strip under the spotlight's dots */
   static CatalogDef defs[MAXROWS]; int nd = disc ? 0 : sb_home_defs(defs, MAXROWS - 1); /* (Discover: its listing, below) */
-  if (disc) { DS.gen++; itemlist_clear(&DS.all); for (int i = 0; i < DMEM; i++) { itemlist_clear(&DS.part[i]); DS.used[i] = DS.has[i] = DS.mMore[i] = DS.mSkip[i] = DS.mWait[i] = 0; } DS.more = DS.paging = 0; DS.skipAt = 0; DS.pageAt = 0; DS.askAt = 0;
+  if (disc) { DS.gen++; itemlist_clear(&DS.all); for (int i = 0; i < DMEM; i++) { itemlist_clear(&DS.part[i]); DS.used[i] = DS.has[i] = DS.mMore[i] = DS.mSkip[i] = DS.mWait[i] = 0; } DS.more = DS.paging = 0; DS.skipAt = 0; DS.pageAt = 0; DS.askAt = 0; DS.dry = DS.fill = 0;
     if (disc_catalog()) { DS.askAt = app_now(); for (int i = 0; i < DS.nm; i++) sb_catalog_url(DS.m[i].url, DS.m[i].type, 100, on_disc, DUD(i)); fprintf(stderr, "[disc] %s %s (%d catalog%s)%s%s\n", FL.type, DS.m[0].title, DS.nm, DS.nm == 1 ? "" : "s", FL.genre[0] ? " · " : "", FL.genre); } } /* (one row kept for Continue Watching, or the strip) */
   /* Home: its rows in the person's order (core of Edit Home), a hidden one never made */
   static HomeSlot slots[MAXROWS + 3]; int ns = disc ? 0 : board_home_slots(slots, MAXROWS + 3);
@@ -534,7 +541,7 @@ static void fy_refresh(Board *b) { /* new picks or another moment: the line's ti
   int n = b->nfeat, at = -1, diff = n != was; for (int i = 0; i < n; i++) { if (was && !strcmp(b->feat[i].id, old[wi])) at = i; if (i < was && strcmp(b->feat[i].id, old[i])) diff = 1; }
   b->featIdx = at >= 0 ? at : wi < n ? wi : n - 1; fy_snap(b); if (diff) fy_in(1); if (cur() == b) hero_soon(b, 0); }
 static void fy_sim_cb(ItemList *l, void *ud) { /* More like this answered: a step on the trail (nothing found: it stays as it is) */
-  Board *b = &boards[1]; (void)ud; FY.pend = 0; if (!l) { app_card_shake(); return; }
+  Board *b = &boards[1]; (void)ud; FY.pend = 0; if (!l) { app_card_shake(); return; } kids_filter_list(l); /* (a Kids profile: only what is for children) */
   int any = 0; for (int i = 0; i < l->n; i++) if (l->items[i].id[0]) { any = 1; break; }
   if (!any || FY.trail >= FY_TRAIL) { itemlist_free(l); if (!any) app_card_shake(); return; }
   int t = FY.trail; memcpy(FY.saved[t], b->feat, sizeof(Item) * (size_t)b->nfeat); FY.nsaved[t] = b->nfeat; FY.idxSaved[t] = b->featIdx; FY.trail++;
@@ -1213,14 +1220,15 @@ static void on_page(ItemList *l, int more, void *ud) {
   if ((b->gen & 0xffffff) != gen || row >= b->n) { itemlist_free(l); return; }
   Row *r = &b->rows[row]; if (!r->paging) { itemlist_free(l); return; } r->paging = 0; /* the row was filled again meanwhile */
   if (!l) { r->pageAt = app_now() + 10; return; }
-  int got = l->n; if (b->kind == 1) year_keep(l); taste_hide_list(l);
+  int got = l->n; if (b->kind == 1) year_keep(l); int cut = taste_hide_list(l), was = r->items.n;
   int add = 0; Item *grow = realloc(r->items.items, (size_t)(r->items.n + l->n + 1) * sizeof(Item));
   if (grow) { r->items.items = grow;
     for (int i = 0; i < l->n; i++) { int dup = 0; for (int k = 0; k < r->items.n && !dup; k++) dup = !strcmp(r->items.items[k].id, l->items[i].id); if (!dup && l->items[i].id[0]) r->items.items[r->items.n++] = l->items[i], add++; } }
-  if (!add && got && r->skipAlt > r->skipAt) { r->skipAt = r->skipAlt; r->skipAlt = 0; itemlist_free(l); r->paging = 1; sb_catalog_page(&r->def, r->skipAt, on_page, tok(b, row)); return; } /* (the same titles again: this addon pages by its own size; the next ask goes from its page's end) */
-  r->skipAlt = 0; r->skipAt += l->total > got ? l->total : got; if (!got || (!add && !FL.decade) || more == 0 || r->items.n >= 1000) r->more = 0;
+  if (add) r->dry = 0; if (!add && !cut && got && r->skipAlt > r->skipAt) { r->skipAt = r->skipAlt; r->skipAlt = 0; itemlist_free(l); r->paging = 1; sb_catalog_page(&r->def, r->skipAt, on_page, tok(b, row)); return; } /* (the same titles again: this addon pages by its own size; the next ask goes from its page's end) */
+  r->skipAlt = 0; r->skipAt += l->total > got ? l->total : got; if (!got || (!add && !FL.decade && (!cut || ++r->dry > 5)) || more == 0 || r->items.n >= 1000) r->more = 0;
   if (getenv("SB_SLOWLOG")) fprintf(stderr, "[cat] page of %s: %d new, %d in the row%s\n", r->title, add, r->items.n, r->more ? "" : " (the end)");
   itemlist_free(l);
+  if (!was && r->items.n) { r->hidden = 0; row_lcat(r); r->locAt = 0; r->col = 0; if (cur() == b) { slide_row(r); if (b->rowIdx == row) hero_soon(b, 0); } } else if (!r->items.n) row_next(b, row);
 }
 static void row_more(Board *b, int ri) {
   if (ri < 0 || ri >= b->n) return; Row *r = &b->rows[ri];

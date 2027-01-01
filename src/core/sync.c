@@ -43,7 +43,7 @@ void sync_init(void) {
 static void on_notify(void) { board_invalidate(); if (!rebuildWanted) { rebuildWanted = 1; rebuildSince = app_now(); } } /* new episodes or what is coming changed: the rows again, in a pause */
 void sync_tick(void) {
   double now = app_now();
-  notify_tick(on_notify);
+  notify_tick(on_notify); player_limit_tick();
   if (!libBoot && now - bootAt >= 0.7) { libBoot = 1; sb_pull_library(on_lib, NULL); }
   if (!addonBoot && now - bootAt >= 0.9) { addonBoot = 1; sb_sync_addons(on_addons, NULL); }
   if (resumed) { resumed = 0; tw_check_soon(); /* (Trakt: what changed while away, now) */ if (sb_signed_in()) { sb_sync_soon(1); if (addonBoot) sb_sync_addons(on_addons, NULL); } /* (the addons too: one set up again on another device meanwhile) */ extern void app_trailer_wait(void); app_trailer_wait(); } /* back from another app, or relaunched (a phone's relaunch: its play comes before any trailer) */

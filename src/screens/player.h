@@ -26,6 +26,7 @@ float player_cover(void);         /* how much of the page the player covers (0..
 int  player_page_under(void);     /* the page must be drawn under the player this frame */
 void player_key(int k, int down);
 void player_tick(float dt);
+void player_limit_tick(void);     /* a Kids profile's time of the day over while it played: its card, once the page is back */
 void player_draw(void);
 /* the next play's captions when it is a trailer (type "other"): set before player_play, shown with the CC button; the
    trailer's own name (the tag over the art and in the title block) is the stream's name */

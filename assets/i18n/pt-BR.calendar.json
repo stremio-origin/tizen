@@ -1,0 +1,23 @@
+{
+ "Calendar": "Calendário",
+ "{m} {y}": "{m} de {y}",
+ "{w}, {m} {d}": "{w}, {d} de {m}",
+ "{n} release this month": "{n} lançamento este mês",
+ "{n} releases this month": "{n} lançamentos este mês",
+ "Looking for release dates…": "Procurando as datas de lançamento…",
+ "Nothing out this month": "Nada estreia este mês",
+ "CH+ / CH− change the month": "CH+ / CH− mudam o mês",
+ "Nothing comes out this day.": "Nada estreia neste dia.",
+ "Film release": "Estreia do filme",
+ "Next of a collection": "O próximo da saga",
+ "Series premiere": "Estreia da série",
+ "Season premiere": "Nova temporada",
+ "{n} days ago": "Há {n} dias",
+ "{n} more": "Mais {n}",
+ "Next in {name}": "O próximo de {name}",
+ "Next in the collection": "O próximo da saga",
+ "In {t}": "Em {t}",
+ "{d}d {h}h": "{d} d {h} h",
+ "{m}min {s}s": "{m} min {s} s",
+ "Coming next": "Próximo episódio"
+}

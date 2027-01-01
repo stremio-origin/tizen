@@ -10,6 +10,7 @@
 #include "screens/faces.h"
 #include "screens/player.h"
 #include "core/keys.h"
+#include "core/countdown.h"
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/best.h"
@@ -115,7 +116,7 @@ static int select_episode(const char *vid, int focus) {
 }
 static int unreleased(const cJSON *v) {
   time_t now = time(NULL); const char *keys[2] = { "released", "firstAired" };
-  for (int i = 0; i < 2; i++) { const char *r = js_str(v, keys[i], NULL); if (r && strlen(r) >= 10) { struct tm tm; memset(&tm, 0, sizeof tm); if (sscanf(r, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) { tm.tm_year -= 1900; tm.tm_mon -= 1; if (timegm(&tm) > now) return 1; } } }
+  for (int i = 0; i < 2; i++) { const char *r = js_str(v, keys[i], NULL); if (r && strlen(r) >= 10) { struct tm tm; memset(&tm, 0, sizeof tm); double at; if (air_time(r, &at) == AIR_AT) { if (at > (double)now) return 1; continue; } /* (it says the hour: out from then, not from the day's start) */ if (sscanf(r, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) { tm.tm_year -= 1900; tm.tm_mon -= 1; if (timegm(&tm) > now) return 1; } } }
   const char *n = js_str(v, "name", ""); while (*n == ' ') n++; if (!strncasecmp(n, "TBA", 3) && (n[3] == 0 || n[3] == ' ')) return 1;
   return 0;
 }
@@ -310,6 +311,7 @@ static struct {
   int ok; unsigned ver, lv, lg, frame, tv; long mn, mnNow;
   char btnLbl[B_KINDS][64]; const char *btnIcon[B_KINDS]; float btnW[B_KINDS]; int wNow; int mark;   /* the buttons by kind */
   char cover[512], fb[512]; const char *name, *desc; int nameN; float descH, namesH;
+  char nextIn[96];                                                        /* a series still going: "Next episode · In 2 d 5 h" */
   MetaParts mp[2];                                                        /* the meta line: without / with the translated name */
   char sLbl[MAXSEASON][48]; float sW[MAXSEASON][2];                       /* the seasons, at 600 and 700 */
   EpRec *ep; unsigned char *epOk; int nep; const cJSON **eps;             /* the season's episodes, made as they show */
@@ -332,6 +334,9 @@ static void dc_check(void) {
     char gen[200] = ""; const cJSON *gs = js_arr(D.meta, "genres"); if (gs) { int n = 0; const cJSON *g; cJSON_ArrayForEach(g, gs) { if (n >= 3 || !cJSON_IsString(g)) break; size_t l = strlen(gen); snprintf(gen + l, sizeof gen - l, "%s%s", n ? T(", ") : "", T(g->valuestring)); n++; } }
     const char *ln = js_str(D.meta, "locName", ""), *ll = js_str(D.meta, "locLogo", ""); /* a translated name beside an English logo */
     meta_prep(&DC.mp[0], ml, gen, NULL, 27); meta_prep(&DC.mp[1], ml, gen, *ln && !*ll ? ln : NULL, 27); }
+  { double now = (double)time(NULL), best = 0; int kind = AIR_NONE; DC.nextIn[0] = 0; /* (made again every minute, as all of this) */
+    for (int s = 0; s < D.nseasons; s++) if (D.seasons[s].n > 0) for (int e = 0; e < D.seasons[s].neps; e++) { const cJSON *v = D.seasons[s].eps[e]; double at; int k = air_time(js_str(v, "released", js_str(v, "firstAired", "")), &at); if (air_coming(at, k, now) && (!kind || at < best)) { best = at; kind = k; } }
+    char in[64]; if (kind) { air_in(best, kind, now, 0, in, sizeof in); snprintf(DC.nextIn, sizeof DC.nextIn, "%s \xc2\xb7 %s", T("Coming next"), in); } }
   for (int i = 0; i < D.nseasons; i++) { char *lbl = DC.sLbl[i]; if (D.seasons[i].n == 0) snprintf(lbl, sizeof DC.sLbl[i], "%s", T("Specials")); else { char n[8]; snprintf(n, sizeof n, "%d", D.seasons[i].n); snprintf(lbl, sizeof DC.sLbl[i], "%s", T1("Season {n}", "n", n)); }
     DC.sW[i][0] = text_width(lbl, 27, 600, 0); DC.sW[i][1] = text_width(lbl, 27, 700, 0); }
   DC.desc = desc_text(); DC.descH = desc_h_now(); DC.namesH = names_h_now();
@@ -784,7 +789,9 @@ static void draw(void) {
     else if (now - D.openAt < 0.9) { y += nameH; drewLogo = 1; } } /* waiting for the text art: the name's place is kept, empty (it fades in when it comes) */
   if (!drewLogo) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", ID()); int n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f); y += n * 78 * 1.04f; }
   y += 22;
-  meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al); y += text_line_height(27);
+  { const MetaParts *mp = &DC.mp[drewLogo ? 1 : 0]; meta_draw_p(mp, lx, y, WHITE_A(230), al); float room = W * 0.72f - mp->w - 34; /* (what is left beside the poster) */
+    if (DC.nextIn[0] && room > 200) text_draw(DC.nextIn, rtl ? lx - mp->w - 34 : lx + mp->w + 34, y + 1, 25, 700, col_mix(ACC2 | 0xff000000u, 0xffffffffu, 0.35f), 0, room, al); }
+  y += text_line_height(27);
   /* the facts: the awards in gold, the country */
   if (D.nfacts) { y += 12; float fx = lx, fy = y, flh = text_line_height(24);
     for (int i = 0; i < 3; i++) { if (!D.facts[i][0]) continue; uint32_t c = i == 0 ? RGB(0xf5, 0xc5, 0x18) : WHITE_A(204); float iw = 24 + 8;

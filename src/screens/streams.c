@@ -20,6 +20,7 @@
 #include <string.h>
 #include "core/hit.h"
 #include "core/stremio.h"
+#include "core/srcsift.h"
 #include "core/json.h"
 
 #define MAXG 24
@@ -31,13 +32,16 @@
 #define PADX 52.0f
 #define LW (SW - 2 * PADX) /* its content */
 #define CHIPS_Y 200.0f
-#define CLIP_Y 280.0f
+#define FILT_Y 274.0f  /* the filters, under the providers */
+#define FILT_H 46.0f
+#define NFILT 5
+#define CLIP_Y (filt_on() ? 338.0f : 280.0f)
 #define LIST_PAD 14.0f /* the list starts this far under its clip: a held row's line runs outside the row, and the first one's top was cut */
 #define DS_MAX 16          /* a row's words: all of them (the owner: the stream info must show whole), 16 lines at most as a guard against a runaway text */
 enum { R_PLAIN, R_RESUME, R_BEST };
-typedef struct { char name[96]; Stream *items; int n; int resume; } Group;
+typedef struct { char name[96]; Stream *items; int n; int resume; unsigned char *why, *off; int vis; } Group; /* why: what clean sources says of each (core/srcsift.h); off: hidden by the filters; vis: those that are not */
 static struct {
-  int open, zone; /* 0 list, 1 chips */ Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out; int closing; SGlass glass;
+  int open, zone; /* 0 list, 1 chips, 2 the Watched pill, 3 the filters */ Sift sf; int all, hid, filtIdx; QT filtX; /* all: what the filters hide shown for now, this list only */ Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out; int closing; SGlass glass;
   Group groups[MAXG]; int ng; unsigned tok; int loading; double t; char key[160];
   char type[16], id[SB_ID], vid[SB_VID], title[256], ep[400];
   int filter, chipIdx; int chips[MAXG + 1]; int nchips; QT chipsX;
@@ -54,9 +58,16 @@ static struct {
   char nm[MAXITEMS][600]; int total, chipsLaid; char chLbl[MAXG + 1][120], chCnt[MAXG + 1][12]; float chW[MAXG + 1]; unsigned chLg;
 } S;
 int streams_open(void) { return S.open; }
-static void count_redo(void) { int n = 0; for (int g = 0; g < S.ng; g++) if (!S.groups[g].resume) n += S.groups[g].n; S.total = n; S.chipsLaid = 0; }
+static int filt_on(void) { return !strcmp(S.type, "movie") || !strcmp(S.type, "series"); } /* (a channel has none) */
+static int filt_shown(void) { return filt_on() && (S.loading || S.total || S.hid); }
+/* what the filters hide, and the counts that follow (an addon's answer, a filter turned) */
+static void count_redo(void) { int n = 0; S.hid = 0;
+  for (int g = 0; g < S.ng; g++) { Group *q = &S.groups[g]; if (q->resume) continue; q->vis = 0;
+    for (int i = 0; i < q->n; i++) { int out = q->off && filt_on() && !sift_shows(&S.sf, &q->items[i], q->why[i]); if (q->off) q->off[i] = out && !S.all; if (out && (S.filter < 0 || S.filter == g)) S.hid++; q->vis += !(q->off && q->off[i]); }
+    n += q->vis; }
+  S.total = n; S.chipsLaid = 0; }
 static int count(void) { return S.total; }
-static void groups_clear(void) { for (int g = 0; g < S.ng; g++) free(S.groups[g].items); memset(S.groups, 0, sizeof S.groups); S.ng = 0; count_redo(); }
+static void groups_clear(void) { for (int g = 0; g < S.ng; g++) { free(S.groups[g].items); free(S.groups[g].why); free(S.groups[g].off); } memset(S.groups, 0, sizeof S.groups); S.ng = 0; count_redo(); }
 static void render_chips(void) { S.chipsLaid = 0;
   int curG = S.chipIdx < S.nchips ? S.chips[S.chipIdx] : -1; S.nchips = 0; S.chips[S.nchips++] = -1;
   for (int g = 0; g < S.ng; g++) if (S.groups[g].n && !S.groups[g].resume) S.chips[S.nchips++] = g;
@@ -68,7 +79,7 @@ static void rebuild(void) {
   int n = 0; double nw[MAXITEMS];
   for (int g = 0; g < S.ng && n < MAXITEMS - 1; g++) { if (!S.groups[g].n) continue; if (S.filter >= 0 && g != S.filter) continue;
     int lim = S.filter >= 0 || S.groups[g].n < PER_ALL ? S.groups[g].n : PER_ALL;
-    for (int i = 0; i < lim && n < MAXITEMS - 1; i++) { const Stream *s = &S.groups[g].items[i]; S.items[n] = s; S.itemGroup[n] = g; S.kind[n] = S.groups[g].resume ? R_RESUME : R_PLAIN;
+    for (int i = 0, took = 0; i < S.groups[g].n && took < lim && n < MAXITEMS - 1; i++) { if (S.groups[g].off && S.groups[g].off[i]) continue; took++; const Stream *s = &S.groups[g].items[i]; S.items[n] = s; S.itemGroup[n] = g; S.kind[n] = S.groups[g].resume ? R_RESUME : R_PLAIN;
       nw[n] = was_seen(s) ? 0 : now; n++; } } /* rows new to the list fade in (never pop) */
   /* best stream on: the pick for this TV right after the resume row */
   if (best_on() && S.filter < 0 && n) { const Stream *list[MAXITEMS]; int m = 0; for (int i = 0; i < n; i++) if (S.kind[i] == R_PLAIN) list[m++] = S.items[i];
@@ -85,7 +96,8 @@ static void rebuild(void) {
 static void add(const Stream *arr, int n, int gIdx, const char *gName, int resume) {
   if (gIdx >= MAXG) return; Group *g = &S.groups[gIdx]; if (gIdx >= S.ng) S.ng = gIdx + 1; if (!g->name[0]) snprintf(g->name, sizeof g->name, "%s", gName ? gName : T("Addon")); g->resume = resume;
   int kept = 0; for (int i = 0; i < S.ng; i++) kept += S.groups[i].n;
-  int k = n < PER_ADDON - g->n ? n : PER_ADDON - g->n; if (k > STORE_MAX - kept) k = STORE_MAX - kept; if (k > 0) { g->items = realloc(g->items, (g->n + k) * sizeof *g->items); memcpy(g->items + g->n, arr, k * sizeof *arr); g->n += k; }
+  int k = n < PER_ADDON - g->n ? n : PER_ADDON - g->n; if (k > STORE_MAX - kept) k = STORE_MAX - kept; if (k > 0) { g->items = realloc(g->items, (g->n + k) * sizeof *g->items); memcpy(g->items + g->n, arr, k * sizeof *arr); g->n += k;
+    if (!resume) { free(g->why); free(g->off); g->why = calloc((size_t)g->n, 1); g->off = calloc((size_t)g->n, 1); if (!g->why || !g->off) { free(g->why); free(g->off); g->why = g->off = NULL; } else sift_judge(g->items, g->n, S.type, S.vid, g->why); } }
   count_redo();
   if (S.open) { render_chips(); rebuild(); }
 }
@@ -113,7 +125,7 @@ void streams_show(const char *type, const char *id, const char *vid, const char 
   /* minimised and reopened: keep the results (and the focus) instead of asking every addon again */
   if (!strcmp(k, S.key) && (S.loading || S.ng) && app_now() - S.t < 600) { render_chips(); rebuild(); return; }
   snprintf(S.key, sizeof S.key, "%s", k); S.t = app_now(); S.n = 0; S.idx = 0; S.nseen = 0; S.bestShown = 0; groups_clear(); snprintf(S.type, sizeof S.type, "%s", type); snprintf(S.id, sizeof S.id, "%s", id); snprintf(S.vid, sizeof S.vid, "%s", vid);
-  S.filter = -1; S.chipIdx = 0; S.nchips = 0; S.tok++; S.loading = 1; qt_set(&S.chipsX, 0); qt_set(&S.listY, 0);
+  S.filter = -1; S.chipIdx = 0; S.nchips = 0; S.sf = sift_get(); S.all = S.hid = S.filtIdx = 0; qt_set(&S.filtX, 0); S.tok++; S.loading = 1; qt_set(&S.chipsX, 0); qt_set(&S.listY, 0);
   Stream r; if (sb_resume_stream(id, vid, &r)) { Stream x = r; /* (it keeps its addon: played again, it is remembered as that addon's, not as "Last used") */ snprintf(x.name, sizeof x.name, "%s", T("Resume last stream")); S.resumeSum[0] = 0; { BestRate br; memset(&br, 0, sizeof br); best_rate(&r, NULL, -1, 100, &br); snprintf(S.resumeSum, sizeof S.resumeSum, "%s", br.sum); } /* its specs laid out as the best fit's are */
     add(&x, 1, 0, T("Last used"), 1); }
   else rebuild();
@@ -167,28 +179,48 @@ static int is_ep_list(void) { return S.ep[0] && strchr(S.vid, ':') != NULL; }
 static Item ep_item(void) { Item it; memset(&it, 0, sizeof it); snprintf(it.id, sizeof it.id, "%s", S.id); snprintf(it.type, sizeof it.type, "%s", S.type); snprintf(it.videoId, sizeof it.videoId, "%s", S.vid); it.ep = 1; return it; }
 static void ep_toggle(void) { Item it = ep_item(); sound_play(SND_TOGGLE); lib_toggle_watched(&it, js_arr(sb_meta_cached(S.type, S.id), "videos")); app_refresh_boards(); if (SCR == SCR_DETAIL) { extern void detail_refresh_watched(void); detail_refresh_watched(); } } /* (the episodes under the sheet ticked at once, not on the page's next visit) */
 static void ep_act(int a, int b) { (void)a; (void)b; S.zone = 2; ep_toggle(); }
+/* the filters' row: the language, the quality, the largest size, clean sources, and what they hide (shown again for now) */
+static int filt_n(void) { return S.hid || S.all ? NFILT : NFILT - 1; }
+static int filt_lit(int i) { return i == 0 ? S.sf.lang : i == 1 ? S.sf.res : i == 2 ? S.sf.gb : i == 3 ? S.sf.clean : S.all; }
+static void filt_word(int i, char *o, size_t cap) { char n[12];
+  if (i == 0) snprintf(o, cap, "%s", i18n_lang_name(best_lang_two(sift_lang())));
+  else if (i == 1) snprintf(o, cap, "%s", S.sf.res == 2160 ? "4K" : S.sf.res ? "1080p" : T("Any quality"));
+  else if (i == 2) { snprintf(n, sizeof n, "%d", S.sf.gb); snprintf(o, cap, "%s", S.sf.gb ? T1("Up to {n} GB", "n", n) : T("Any size")); }
+  else if (i == 3) snprintf(o, cap, "%s", T("Clean sources"));
+  else { snprintf(n, sizeof n, "%d", S.hid); snprintf(o, cap, "%s", S.all ? T("Hide them again") : T1("{n} hidden", "n", n)); } }
+static void filt_turn(int i) { sound_play(SND_TOGGLE); if (i == 4) S.all = !S.all; else { sift_turn(&S.sf, i); sift_set(&S.sf); S.all = 0; }
+  S.bestShown = 0; S.idx = 0; S.enterAt = app_now(); count_redo(); rebuild(); if (S.filtIdx >= filt_n()) S.filtIdx = filt_n() - 1; }
 static int key(int k) {
   /* closed, yet still given the keys (a sheet left as the overlay after it closed: the tester's freeze on webOS 10, Back
      twice after a torrent episode, then every OK toggled the episode's Watched pill unseen and Back did nothing): it
      lets go, and the key goes on to the page */
   if (!S.open) { if (app_overlay == &sheet) app_overlay = sUnder; sUnder = NULL; S.zone = 0; fprintf(stderr, "[streams] closed but still given the keys: let go\n"); return -1; }
   if (S.zone == 2) { /* the Watched pill */
-    if (k == K_OK) ep_toggle(); else if (k == K_DOWN) { S.zone = S.nchips > 1 ? 1 : 0; sound_focus(); } else if (k == K_BACK || k == K_LEFT) streams_close(0); else nudge_start(&S.nudge, k);
+    if (k == K_OK) ep_toggle(); else if (k == K_DOWN) { S.zone = S.nchips > 1 ? 1 : filt_shown() ? 3 : 0; sound_focus(); } else if (k == K_BACK || k == K_LEFT) streams_close(0); else nudge_start(&S.nudge, k);
     return 1; }
   if (S.info) { float mx = S.infoH - (S.infoTo[3] - 2 * INFO_PAD); if (mx < 0) mx = 0;
     /* any way out closes it (it shrinks back into its row): Back, OK, Left/Right, or Up/Down past its ends */
     if (k == K_BACK || k == K_OK || k == K_LEFT || k == K_RIGHT) info_close();
     else if (k == K_DOWN || k == K_UP) { float to = S.infoY.to + (k == K_DOWN ? 160 : -160); to = to < 0 ? 0 : to > mx ? mx : to; if (to == S.infoY.to) info_close(); else qt_to(&S.infoY, to, 0.24f); }
     return 1; }
-  if (S.zone == 1) {
-    if (k == K_RIGHT) { if (S.chipIdx >= S.nchips - 1) { nudge_start(&S.nudge, k); return 1; } S.chipIdx++; S.filter = S.chips[S.chipIdx]; S.idx = 0; S.enterAt = app_now(); rebuild(); }
-    else if (k == K_LEFT) { if (S.chipIdx > 0) { S.chipIdx--; S.filter = S.chips[S.chipIdx]; S.idx = 0; S.enterAt = app_now(); rebuild(); } else streams_close(0); }
+  if (S.zone == 3 && !filt_shown()) S.zone = 0;
+  if (S.zone == 3) { int n = filt_n();
+    if (k == K_RIGHT) { if (S.filtIdx < n - 1) S.filtIdx++; else nudge_start(&S.nudge, k); }
+    else if (k == K_LEFT) { if (S.filtIdx > 0) S.filtIdx--; else streams_close(0); }
+    else if (k == K_OK) filt_turn(S.filtIdx);
+    else if (k == K_DOWN) { if (S.n) S.zone = 0; else nudge_start(&S.nudge, k); }
+    else if (k == K_UP) { if (S.nchips > 1) S.zone = 1; else if (is_ep_list()) { S.zone = 2; sound_focus(); } else nudge_start(&S.nudge, k); }
+    else if (k == K_BACK) streams_close(0);
+    return 1; }
+  if (S.zone == 1) { if (k == K_DOWN && filt_shown()) { S.zone = 3; return 1; }
+    if (k == K_RIGHT) { if (S.chipIdx >= S.nchips - 1) { nudge_start(&S.nudge, k); return 1; } S.chipIdx++; S.filter = S.chips[S.chipIdx]; S.idx = 0; S.enterAt = app_now(); count_redo(); rebuild(); }
+    else if (k == K_LEFT) { if (S.chipIdx > 0) { S.chipIdx--; S.filter = S.chips[S.chipIdx]; S.idx = 0; S.enterAt = app_now(); count_redo(); rebuild(); } else streams_close(0); }
     else if (k == K_DOWN || k == K_OK) { if (S.n) S.zone = 0; else if (k == K_DOWN) nudge_start(&S.nudge, k); }
     else if (k == K_UP) { if (is_ep_list()) { S.zone = 2; sound_focus(); } else nudge_start(&S.nudge, k); }
     else if (k == K_BACK) streams_close(0);
     return 1; }
   if (k == K_DOWN) { if (S.idx < S.n - 1) S.idx++; else nudge_start(&S.nudge, k); }
-  else if (k == K_UP) { if (S.idx > 0) S.idx--; else if (S.nchips > 1) S.zone = 1; else if (is_ep_list()) { S.zone = 2; sound_focus(); } else nudge_start(&S.nudge, k); }
+  else if (k == K_UP) { if (S.idx > 0) S.idx--; else if (filt_shown()) S.zone = 3; else if (S.nchips > 1) S.zone = 1; else if (is_ep_list()) { S.zone = 2; sound_focus(); } else nudge_start(&S.nudge, k); }
   else if (k == K_RIGHT) nudge_start(&S.nudge, k);
   else if (k == K_OK) { if (S.idx < S.n && S.kind[S.idx] != R_PLAIN) { S.holding = 1; S.swelled = 0; S.holdAt = app_now(); } /* a tap plays it, held: its details */
     else if (S.idx < S.n) play(S.idx); }
@@ -224,8 +256,9 @@ static void layout(void) {
     S.itemY[i] = y; S.itemH[i] = 18 + nl * NM_LH + 8 + dl * DS_LH + 20; y += S.itemH[i] + 8; }
 }
 static void tick(float dt) {
+  if (S.filtIdx >= filt_n()) S.filtIdx = filt_n() - 1; /* ("N hidden" goes away with another provider) */
   tween_tick(&S.x, dt > 0.034f ? 0.034f : dt); tween_tick(&S.op, dt > 0.034f ? 0.034f : dt); tween_tick(&S.out, dt); if (S.closing && !S.out.on && S.out.v <= 0) S.closing = 0;
-  nudge_tick(&S.nudge, dt); qt_tick(&S.chipsX, dt); qt_tick(&S.listY, dt); fpill_tick(&S.pill, dt); sglass_tick(&S.glass, dt);
+  nudge_tick(&S.nudge, dt); qt_tick(&S.chipsX, dt); qt_tick(&S.filtX, dt); qt_tick(&S.listY, dt); fpill_tick(&S.pill, dt); sglass_tick(&S.glass, dt);
   layout(); float y = S.idx > 0 && S.idx - 1 < S.n ? S.itemY[S.idx - 1] : 0; /* the card above the focus stays fully visible */
   qt_to(&S.listY, -y, 0.24f);
   if (S.zone == 0 && S.idx < S.n) fpill_to(&S.pill, 0, S.itemY[S.idx], LW, S.itemH[S.idx], GLIDE_DUR); else fpill_hide(&S.pill);
@@ -241,8 +274,10 @@ static void tick(float dt) {
     else if (!app_ok_down()) { S.holding = 0; play(S.idx); }
     else if (app_hold_k(S.holdAt) > 0 && !S.swelled) { S.swelled = 1; sound_play(SND_HOLD); } }
 }
+static void filt_focus(int i, int b) { (void)b; S.zone = 3; S.filtIdx = i; }
+static void filt_act(int i, int b) { (void)b; S.zone = 3; S.filtIdx = i; filt_turn(i); }
 static void chip_focus(int i, int b) { (void)b; if (S.zone != 1 || S.chipIdx != i) { S.zone = 1; S.chipIdx = i; } }
-static void chip_act(int i, int b) { (void)b; if (S.filter != S.chips[i]) { S.zone = 1; S.chipIdx = i; S.filter = S.chips[i]; S.idx = 0; rebuild(); } }
+static void chip_act(int i, int b) { (void)b; if (S.filter != S.chips[i]) { S.zone = 1; S.chipIdx = i; S.filter = S.chips[i]; S.idx = 0; count_redo(); rebuild(); } }
 static void item_focus(int i, int b) { (void)b; if (S.zone != 0 || S.idx != i) { S.zone = 0; S.idx = i; } }
 static void item_act(int i, int b) { (void)b; S.zone = 0; S.idx = i; play(i); }
 static void outside_act(int a, int b) { (void)a; (void)b; streams_close(0); } /* beside the sheet: put it away */
@@ -251,7 +286,7 @@ static void spinner(float cx, float cy) {
   gfx_ring(cx - 10, cy - 10, 20, 20, 10, 3, acc_a(0.25f)); float ph = (float)fmod(app_now() / 0.8, 1) * 6.2832f;
   for (int i = 0; i < 7; i++) { float an = ph - 2.36f + i * 0.26f; gfx_circle(cx + cosf(an) * 8.5f, cy + sinf(an) * 8.5f, 1.5f, ACC2); }
 }
-static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) { int g = S.chips[i]; if (g < 0) { snprintf(lbl, lc, "%s", T("All")); snprintf(cnt, cc, "%d", count()); } else { snprintf(lbl, lc, "%s", S.groups[g].name); snprintf(cnt, cc, "%d", S.groups[g].n); } }
+static void chip_text(int i, char *lbl, size_t lc, char *cnt, size_t cc) { int g = S.chips[i]; if (g < 0) { snprintf(lbl, lc, "%s", T("All")); snprintf(cnt, cc, "%d", count()); } else { snprintf(lbl, lc, "%s", S.groups[g].name); snprintf(cnt, cc, "%d", S.groups[g].vis); } }
 static void draw_chip_row(float x0, float y, int rtl) {
   float x = 0; float xs[MAXG + 1], *ws = S.chW;
   if (!S.chipsLaid || S.chLg != i18n_gen()) { S.chipsLaid = 1; S.chLg = i18n_gen();
@@ -278,6 +313,18 @@ static void draw_chip_row(float x0, float y, int rtl) {
   gfx_clip_pop();
   #undef CHIP_X
 }
+static void draw_filters(float x0, float y, int rtl) {
+  float xs[NFILT], ws[NFILT], x = 0; char w[NFILT][64]; int n = filt_n();
+  for (int i = 0; i < n; i++) { filt_word(i, w[i], sizeof w[i]); xs[i] = x; ws[i] = 32 + text_width(w[i], 21, 600, 0) + (filt_lit(i) && i < 4 ? 28 : 0); x += ws[i] + 8; }
+  float to = 0; if (S.zone == 3 && S.filtIdx < n && xs[S.filtIdx] + ws[S.filtIdx] > LW) to = xs[S.filtIdx] + ws[S.filtIdx] - LW; qt_to(&S.filtX, to, 0.24f);
+  gfx_clip_push(x0 - 4, y - 4, LW + 8, FILT_H + 8);
+  for (int i = 0; i < n; i++) { int f = S.zone == 3 && S.filtIdx == i, on = filt_lit(i); float l = xs[i] - S.filtX.v, cx = (rtl ? x0 + LW - l - ws[i] : x0 + l) + (f ? nudge_x(&S.nudge) : 0);
+    if (S.open) hit_add(cx, y, ws[i], FILT_H, filt_focus, filt_act, i, 0);
+    if (f) lglass_accent(cx, y, ws[i], FILT_H, FILT_H / 2, 0.97f); else { gfx_rrect(cx, y, ws[i], FILT_H, FILT_H / 2, on ? acc_a(0.4f) : WHITE_A(i == 4 ? 0 : 16)); gfx_ring(cx, y, ws[i], FILT_H, FILT_H / 2, 1, WHITE_A(on ? 60 : 34)); }
+    uint32_t fg = f ? ACC_FG : WHITE_A(on ? 255 : 200); float ty = y + (FILT_H - text_line_height(21)) / 2, k = on && i < 4 ? 28 : 0;
+    if (k > 0) icon_draw("check", rtl ? cx + ws[i] - 16 - 20 : cx + 16, y + (FILT_H - 20) / 2, 20, fg);
+    text_draw(w[i], rtl ? cx + ws[i] - 16 - k : cx + 16 + k, ty, 21, 600, fg, 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT); }
+  gfx_clip_pop(); }
 /* a row's way in: rows rise 22 px and fade in one after another (40 ms apart, 0.32 s each, the page's ease-out) when
    the sheet opens or the filter changes; a row an addon just sent fades and rises 12 px; closing, they sink a little
    with the sheet. Alpha and offset only: no extra layer */
@@ -340,9 +387,10 @@ static void draw(void) {
       uint32_t fg = f ? ACC_FG : WHITE_A(240); icon_draw(on ? "check" : "eye", rtl ? px + w - 14 - 24 : px + 14, py + 8, 24, fg); text_draw(lb, rtl ? px + w - 46 : px + 46, py + (h - text_line_height(21)) / 2, 21, 600, fg, 0, 0, al);
       gfx_offset_pop(); } }
   if (S.nchips > 1) draw_chip_row(x0, CHIPS_Y, rtl);
+  if (filt_shown()) draw_filters(x0, FILT_Y, rtl);
   /* the list */
   gfx_clip_push(x0 - 16, CLIP_Y, LW + 32, SB_H - CLIP_Y); gfx_offset_push(0, CLIP_Y + LIST_PAD + S.listY.v); /* (room at the sides for a held row's line too) */
-  if (S.msgA.v > 0.001f && !S.n) { const char *m = S.filter >= 0 ? T("No streams from this provider yet…") : emptyNote[0] ? emptyNote : T("No streams found."); text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0, LW - 44, al); }
+  if (S.msgA.v > 0.001f && !S.n) { const char *m = S.hid ? T("The filters above hide every source.") : S.filter >= 0 ? T("No streams from this provider yet…") : emptyNote[0] ? emptyNote : T("No streams found."); text_draw(m, rtl ? lx - 22 : lx + 22, 28 + 8 * (1 - S.msgA.v), 26, 400, WHITE_A((int)(199 * S.msgA.v)), 0, LW - 44, al); }
   if (S.phA.v > 0.001f) { gfx_opacity_push(S.phA.v); /* rows on their way: an addon's header and rows laid out as the real ones (their plates, a
        name line and two lines of words in the waiting look), fading down the list */
     float yy = 0, rh = 18 + NM_LH + 8 + 2 * DS_LH + 20; static const float NW[4] = { 0.36f, 0.5f, 0.42f, 0.3f }, DW[4] = { 0.78f, 0.64f, 0.72f, 0.7f };

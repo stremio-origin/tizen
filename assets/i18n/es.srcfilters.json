@@ -1,0 +1,16 @@
+{
+ "Clean sources": "Fuentes limpias",
+ "Leaves out wrong episodes, wrong titles, and junk": "Deja fuera episodios equivocados, títulos equivocados y basura",
+ "Source quality": "Calidad de las fuentes",
+ "The sources’ list shows these alone": "La lista de fuentes muestra solo estas",
+ "Largest source": "Fuente más grande",
+ "Bigger ones stay out of the list": "Las más grandes quedan fuera de la lista",
+ "Only in your audio language": "Solo en tu idioma de audio",
+ "The list shows the sources that say they have it": "La lista muestra las fuentes que dicen tenerlo",
+ "Any quality": "Cualquier calidad",
+ "Any size": "Cualquier tamaño",
+ "Up to {n} GB": "Hasta {n} GB",
+ "{n} hidden": "{n} ocultas",
+ "Hide them again": "Ocultarlas de nuevo",
+ "The filters above hide every source.": "Los filtros de arriba ocultan todas las fuentes."
+}

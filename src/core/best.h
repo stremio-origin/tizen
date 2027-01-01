@@ -59,6 +59,13 @@ void best_stream_info(const Stream *s, char *out, size_t cap);
 const char *best_res_of(const char *label);
 void best_hdr_of(const char *label, char *out, size_t cap);
 void best_audio_of(const char *label, char *out, size_t cap);
+/* the languages a stream's text names ("ita", a flag), the codes of core/best.c's own table */
+int  best_lang_known(const char *code);
+const char *best_lang_of2(const char *two);               /* "it", "pt-BR" -> "ita", "por" ("eng" when unknown) */
+const char *best_lang_two(const char *code);              /* "ita" -> "it" */
+int  best_lang_named(const Stream *s, const char *code);
+int  best_lang_foreign(const Stream *s);                  /* any but English named */
+double best_size_mb(const Stream *s);                     /* 0: not said */
 
 /* what a list shows of a stream: facts ("4K  ·  DV HDR10  ·  DTS-HD MA 7.1  ·  EN RU"), meta ("38.2 GB  ·  Direct",
    "12.1 GB  ·  484 seeds"), the release's name (the file's, else the title's line most like one; may be empty), and

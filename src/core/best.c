@@ -14,6 +14,7 @@
 #include "core/app.h"
 #include "core/json.h"
 #include "core/net.h"
+#include "core/srcsift.h"
 #include "core/store.h"
 #include "platform/plat.h"
 #include <pthread.h>
@@ -264,6 +265,13 @@ int best_rate(const Stream *s, const TvCaps *c, double mbps, double durMin, Best
 /* what a list shows of a stream (the player's sources): its facts, size and source, the release's name, and the one
    thing that matters most for this TV, if any (out: it won't play here at all). Read as the score reads it */
 static const char *const LANG2[] = { "EN", "FR", "ES", "DE", "IT", "PT", "RU", "UK", "PL", "TR", "AR", "NL", "HI", "JA", "KO", "ZH", "SV", "HE", "HU", "CS", "SK", "RO", "EL", "BG", "SR", "HR", "DA", "NO", "FI", "ID", "VI", "FA" };
+int best_lang_known(const char *code) { return lang_index(code) >= 0; }
+const char *best_lang_of2(const char *two) { for (int i = 0; two && i < NLANG; i++) if ((two[0] & ~32) == LANG2[i][0] && (two[1] & ~32) == LANG2[i][1]) return LANG[i].code; return "eng"; }
+const char *best_lang_two(const char *code) { static char b[3]; int i = lang_index(code); if (i < 0) return ""; b[0] = (char)(LANG2[i][0] | 32); b[1] = (char)(LANG2[i][1] | 32); return b; }
+static LangSet langs_of(const Stream *s) { char t[2048], l[2048]; best_stream_info(s, t, sizeof t); lower(t, l, sizeof l); blank(l, "._-[]()"); return langs_named(t, l); }
+int best_lang_named(const Stream *s, const char *code) { int i = lang_index(code); return i >= 0 && (langs_of(s) >> i & 1); }
+int best_lang_foreign(const Stream *s) { int e = lang_index("eng"); return (langs_of(s) & ~(1ull << e)) != 0; }
+double best_size_mb(const Stream *s) { if (s->size > 0) return s->size / 1048576.0; char t[2048]; best_stream_info(s, t, sizeof t); return size_mb(t); }
 static void rel_name(const Stream *s, char *out, size_t cap) { /* the release: the file's name, else the title's line most like one (dots, digits, no spaces) */
   if (s->filename[0]) { snprintf(out, cap, "%s", s->filename); return; }
   const char *best = NULL; int bl = 0, bs = -1; const char *p = s->title;
@@ -618,6 +626,7 @@ static void decide(int force) {
 static void on_part(StreamGroup *g, int gi, void *ud) {
   (void)gi;
   if (F.on && !F.fin && (unsigned)(uintptr_t)ud == F.tok) {
+    sift_clean(g, F.type, F.vid); /* (never a fake, another episode, a cinema recording by itself) */
     if (F.n + g->n > F.cap) { F.cap = (F.n + g->n) * 2; F.all = realloc(F.all, F.cap * sizeof *F.all); }
     memcpy(F.all + F.n, g->items, g->n * sizeof *g->items); F.n += g->n; say(); decide(0);
   }

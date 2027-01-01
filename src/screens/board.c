@@ -1764,7 +1764,7 @@ static void uf_draw(Board *b, float A) {
     else row_ahead(b, r, i);
     y += h; }
   gfx_clip_pop(); }
-enum { C_LAYOUT, C_COLOUR, C_TRAILERS, C_ROWS, C_SPOILERS, C_CLOCK, C_SAVER, C_APPLY, NCATS }; /* (Apply: the rail's last stop, OK there closes it all kept) */ /* (the studio's stops: its code is further down) */
+enum { C_LAYOUT, C_COLOUR, C_TOPBAR, C_TRAILERS, C_ROWS, C_SPOILERS, C_CLOCK, C_SAVER, C_APPLY, NCATS }; /* (Apply: the rail's last stop, OK there closes it all kept) */ /* (the studio's stops: its code is further down) */
 /* Unfold: the flat page and one soft glow (one quad), both in the theme's colour: a chosen accent's own; with a dynamic one
    (From the logo / From the artwork) the focused title's, from its logo or its artwork as that setting says, gliding to the
    next title's in about half a second (a channel, or a title whose colours are still worked out: the accent as it is) */
@@ -2229,9 +2229,9 @@ static void home_size_tick(float dt) { Board *b = &boards[0]; float t = home_k()
 #include "core/bgtrailer.h"
 #include "core/json.h"
 extern const uint32_t *settings_accent_rgb(int i); /* (core/app.c: the accent's colours) */
-static const char *const CAT_NAME[NCATS] = { "Layout", "Colour", "Trailers", "Rows", "Spoilers", "Clock", "Screensaver", "Apply" };
-static const char *const CAT_ICON[NCATS] = { "st_layout", "st_colour", "st_trailer", "st_rows", "st_spoil", "st_clock", "st_saver", "check" };
-static const char *const CAT_KEY[NCATS] = { "homeStyle", "accent", "trailerPlace", NULL, "spoilers", "clockFormat", "ssDelay", NULL };
+static const char *const CAT_NAME[NCATS] = { "Layout", "Colour", "Top bar", "Trailers", "Rows", "Spoilers", "Clock", "Screensaver", "Apply" };
+static const char *const CAT_ICON[NCATS] = { "st_layout", "st_colour", "st_topbar", "st_trailer", "st_rows", "st_spoil", "st_clock", "st_saver", "check" };
+static const char *const CAT_KEY[NCATS] = { "homeStyle", "accent", "topBar", "trailerPlace", NULL, "spoilers", "clockFormat", "ssDelay", NULL };
 #define NLAY 3
 static const char *const LAY_NAME[NLAY] = { "Classic", "Cinema", "Unfold" }; /* (LY_CLASSIC, LY_CINEMA, LY_UNFOLD) */
 static const char *const LAY_VAL[NLAY] = { "0", "1", "3" }; /* (homeStyle's numbers: 2 was Billboard's) */
@@ -2310,6 +2310,7 @@ static void st_layout(SLay *L, int cat, int confirm) {
     float h = si_row(L, IK_STEP, 1, y, "Volume", NULL); L->it[L->n - 1].off = off; y += h + 12; break; }
   case C_SPOILERS: n = settings_choices("spoilers", v, lb, 3); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12;
     L->sampleY = y + 6; y += 6 + 214 + 14 + 36 + 2 * 32 + 12; break;
+  case C_TOPBAR: n = settings_choices("topBar", v, lb, 3); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12; break;
   case C_CLOCK: n = settings_choices("clockFormat", v, lb, 2); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12; break;
   case C_SAVER: n = settings_choices("ssDelay", v, lb, 5); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12; y += si_row(L, IK_ACT, A_SAVER, y, "Preview now", NULL) + 12; break;
   case C_APPLY: L->bodyY = y; L->bl = text_wrap_count(T(APPLY_BODY), ST_W, 4, 24, 400, 0); y += L->bl * 32 + 12; break;
@@ -2481,7 +2482,7 @@ static void st_leave_quiet(void) { if (!ED.on) return; extern float topnav_editk
   store_preview_clear(); accent_scope(NULL, NULL, NULL); accent_fade_time(0); app_clock_refresh(); tween_set(&ED.pill, 0); tween_set(&ED.rk, 0); tween_set(&ED.ak, 0); topnav_editk = 0; }
 static void st_close(Board *b) { st_finish(b, 0); }
 static void st_reset_all(Board *b) { store_preview_clear(); store_set("homeLayout", "");
-  if (!home_rows_only()) { static const char *const K[] = { "accent", "clockFormat", "spoilers", "ssDelay", "bgTrailer", "trailerPlace", "bgTrailerVol" }; store_set("homeScale", "100"); store_set("homeStyle", "0"); for (size_t i = 0; i < sizeof K / sizeof K[0]; i++) store_set(K[i], settings_look_default(K[i])); }
+  if (!home_rows_only()) { static const char *const K[] = { "accent", "topBar", "clockFormat", "spoilers", "ssDelay", "bgTrailer", "trailerPlace", "bgTrailerVol" }; store_set("homeScale", "100"); store_set("homeStyle", "0"); for (size_t i = 0; i < sizeof K / sizeof K[0]; i++) store_set(K[i], settings_look_default(K[i])); }
   board_home_relayout(); int n = first_visible_row(b, 0, 1); if (b->rowIdx >= b->n || b->rows[b->rowIdx].shelved) b->rowIdx = n >= 0 ? n : 0; app_edit_kick(-1, 1); fprintf(stderr, "[home] studio: reset\n"); }
 static void st_scale(Board *b, int k) { int v = atoi(store_get("homeScale", "100")), mx = scale_max(); if (v < 40 || v > 130) v = 100; if (v > mx) v = mx; v += (k == K_RIGHT ? 10 : -10); if (v < 40 || v > mx) { nudge_start(&b->nudge, k); return; } char t[8]; snprintf(t, sizeof t, "%d", v); store_set("homeScale", t); board_home_rescale(); app_edit_kick(k == K_RIGHT ? 1 : -1, 1); sound_play(SND_TOGGLE); }
 static void st_volume(Board *b, int k) { const char *v[10]; int n = settings_choices("bgTrailerVol", v, NULL, 10), ci = 0; const char *cur = store_get("bgTrailerVol", settings_look_default("bgTrailerVol")); for (int i = 0; i < n; i++) if (!strcmp(v[i], cur)) ci = i;
@@ -2539,7 +2540,9 @@ static void st_previews(Board *b) {
   const char *cf = store_get("clockFormat", "24"); if (strcmp(cf, seenClk)) { int first = !seenClk[0]; snprintf(seenClk, sizeof seenClk, "%s", cf); if (!first) { app_clock_refresh(); if (ED.on) app_clock_flash(); } } }
 void edit_tick(float dt) {
   Board *b = &boards[0]; double now = app_now(); extern float topnav_editk; extern const char *topnav_edit_label;
-  tween_to(&ED.pill, ED.on ? 1 : 0, 0.2f, EASE_LINEAR); tween_tick(&ED.pill, dt); topnav_editk = ED.pill.v; topnav_edit_label = ED.arr || ED.ak.to > 0.5f ? "Arrange rows" : "Home Studio"; /* (the Settings + Search pill makes way, the capsule says what this is) */
+  tween_to(&ED.pill, ED.on ? 1 : 0, 0.2f, EASE_LINEAR); tween_tick(&ED.pill, dt);
+  { static Tween bar; float at = ED.cat == C_TOPBAR ? 1 : 0; if (ED.pill.v < 0.01f) tween_set(&bar, at); else if (ED.on && bar.to != at) tween_to(&bar, at, 0.24f, EASE_CSS_EASE); tween_tick(&bar, dt); topnav_editk = ED.pill.v * (1 - bar.v); } /* (its Top bar stop: the bar itself comes back, showing each choice) */
+  topnav_edit_label = ED.arr || ED.ak.to > 0.5f ? "Arrange rows" : "Home Studio"; /* (the Settings + Search pill makes way, the capsule says what this is) */
   if (ED.on) { if (now - ED.openAt >= 0.06) tween_to(&ED.rk, 1, 0.28f, EASE_SNAP); } else tween_to(&ED.rk, 0, 0.16f, EASE_CSS_EASEIN); tween_tick(&ED.rk, dt); /* in 40 px from the edge after the pill starts; out quicker */
   { float at = ED.on && ED.arr ? 1 : 0; if (ED.ak.to != at) tween_to(&ED.ak, at, at > 0 ? 0.38f : 0.3f, EASE_CSS_EASE); ov_tick(b, dt); tween_tick(&ED.ak, dt); } /* (Home steps back into the list, and out of it) */
   tween_tick(&ED.ry, dt); tween_tick(&ED.cf, dt); tween_tick(&ED.lift, dt);

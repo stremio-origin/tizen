@@ -27,6 +27,7 @@
 #include "ui/text.h"
 #include "ui/img.h"
 #include "ui/icon.h"
+#include "ui/navtab.h"
 #include "ui/palette.h"
 #include "screens/player.h"
 #include "screens/saver.h"
@@ -423,10 +424,10 @@ static int chipFocused(int i) { return topNav.active && topNav.idx == i && !upda
 static float corner_pill_w(void) { float w = clockW() + 2 * CLOCK_PAD + (profiles_on() ? CLOCK_FACE + CLOCK_IN : 0); return w < 158 ? 158 : w; } /* the clock's pill's size at rest */
 static float corner_pill_x(void) { return app_rtl() ? topNav.chipX[NAV_SEARCH] : topNav.chipX[NAV_SET]; }
 static void topnav_layout(void) {
-  float w[3], tot = 0;
-  for (int i = 0; i < 3; i++) { int f = chipFocused(NAV_DISC + i) || chipCur(NAV_DISC + i); w[i] = text_width(chipLabel(NAV_DISC + i), 32, f ? 700 : 400, 0) + 80; tot += w[i] + 18; }
-  float x = SB_W / 2 - (tot - 18) / 2;
-  for (int i = 0; i < 3; i++) { int ci = app_rtl() ? NAV_DISC + 2 - i : NAV_DISC + i; topNav.chipX[ci] = x; topNav.chipW[ci] = w[ci - NAV_DISC]; x += w[ci - NAV_DISC] + 18; }
+  const char *lb[NAVTAB_N]; int bold[NAVTAB_N]; float x[NAVTAB_N], w[NAVTAB_N]; /* (their words, icons or both: ui/navtab.c) */
+  for (int i = 0; i < NAVTAB_N; i++) { lb[i] = chipLabel(NAV_DISC + i); bold[i] = chipFocused(NAV_DISC + i) || chipCur(NAV_DISC + i); }
+  navtab_layout(lb, bold, SB_W - 2 * (40 + corner_pill_w() + 32), app_rtl(), x, w);
+  for (int i = 0; i < NAVTAB_N; i++) { topNav.chipX[NAV_DISC + i] = x[i]; topNav.chipW[NAV_DISC + i] = w[i]; }
   { float pw = corner_pill_w(), px = app_rtl() ? SB_W - 40 - pw : 40; /* Settings and Search: one pill, the profile + clock pill's size and glass */
     topNav.chipX[NAV_SET] = app_rtl() ? px + pw / 2 : px; topNav.chipW[NAV_SET] = pw / 2; /* a half each: a small tab bar of two, its focus a drop gliding between them as the tabs' does */
     topNav.chipX[NAV_SEARCH] = app_rtl() ? px : px + pw / 2; topNav.chipW[NAV_SEARCH] = pw / 2; }
@@ -502,6 +503,7 @@ void topnav_tick(float dt) {
   if (topNav.want >= 0 && NOW >= topNav.swAt) topnav_flush(0);
   tween_tick(&topNav.px, dt); tween_tick(&topNav.pw, dt); tween_tick(&topNav.pill, dt); for (int i = 0; i < 2; i++) { tween_tick(&topNav.cornerF[i], dt); tween_tick(&topNav.cornerS[i], dt); tween_tick(&topNav.dotK[i], dt); } tween_tick(&topNav.setRot, dt);
   nudge_tick(&topNav.nudge, dt); if (edKick > 0) { edKick -= dt / 0.9f; if (edKick < 0) edKick = 0; }
+  if (navtab_tick(dt)) { if (topNav.active) topnav_paint(); else topnav_layout(); }
   if (!topNav.laidOut) topnav_paint();
 }
 /* liquid glass, drawn (no blur read back: the bar sits over moving backdrops and trailers): a tinted see-through
@@ -629,9 +631,7 @@ void topnav_draw(void) {
       float ek0 = topnav_editk < 0 ? 0 : topnav_editk > 1 ? 1 : topnav_editk; if (ek0 > 0.001f) { gfx_offset_push(0, -12 * ek0); gfx_opacity_push(1 - ek0); } /* (Edit Home: the tabs' words make way) */
       if (f) gfx_offset_push(nx, ny);
       { static Tween em[3]; Tween *e = &em[i - NAV_DISC]; tween_to(e, f || (cur && !topNav.active) ? 1 : 0, 0.22f, EASE_CSS_EASE); tween_tick(e, DT); /* bold while focused, or the page shown with the focus elsewhere: crossfaded both ways */
-        float ty = 50 - text_line_height(32) / 2.0f, k = e->v;
-        if (k < 0.999f) text_draw(chipLabel(i), x + w / 2, ty, 32, 400, WHITE_A((int)(184 * (1 - k))), 0, 0, ALIGN_CENTER);
-        if (k > 0.001f) text_draw(chipLabel(i), x + w / 2, ty, 32, 700, WHITE_A((int)(255 * k)), 0, 0, ALIGN_CENTER); }
+        navtab_draw(i - NAV_DISC, chipLabel(i), x, w, app_rtl(), e->v); }
       if (f) gfx_offset_pop();
       if (ek0 > 0.001f) { gfx_opacity_pop(); gfx_offset_pop(); }
       if (opening) { gfx_opacity_pop(); gfx_offset_pop(); }

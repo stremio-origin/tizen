@@ -1,0 +1,27 @@
+/* tests/recap: "Where were we?" and "Resume a little earlier": when they are due, what the remote does on the card, and,
+   in every language that has its words and right to left, that they stay inside it. Given a folder, it writes it there */
+#include "svg.h"
+#include "words.h"
+#include <math.h>
+static int fails, checks;
+#define CHECK(c, ...) do { checks++; if (!(c)) { if (++fails < 40) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); puts(""); } } } while (0)
+static int lg; const char *T(const char *k) { for (int i = 0; i < NKEYS; i++) if (!strcmp(KEYS[i], k)) return WORDS[lg][i]; CHECK(0, "no words for %s", k); return k; }
+static char kv[8][2][40]; const char *store_get(const char *k, const char *d) { for (int i = 0; i < 8; i++) if (!strcmp(kv[i][0], k)) return kv[i][1]; return d; } void store_set(const char *k, const char *v) { for (int i = 0; i < 8; i++) if (!kv[i][0][0] || !strcmp(kv[i][0], k)) { snprintf(kv[i][0], 40, "%s", k); snprintf(kv[i][1], 40, "%s", v); return; } }
+void gfx_shadow(float x, float y, float w, float h, float r, float b, uint32_t c) { (void)x; (void)y; (void)w; (void)h; (void)r; (void)b; (void)c; }
+void gfx_rrect_v(float x, float y, float w, float h, float r, uint32_t a, uint32_t b) { static int id; id++; out("<linearGradient id=\"g%d\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"%s\"/>", id, "#000"); out("<stop offset=\"1\" stop-color=\"#000\"/></linearGradient>"); (void)a; gfx_rrect(x, y, w, h, r, col_alpha(b, 0.6f)); }
+int text_wrap_count(const char *s, float mw, int max, int px, int wt, float tr) { int n = (int)ceilf(text_width(s, px, wt, tr) / mw * 1.06f); return n < 1 ? 1 : n > max ? max : n; }
+int text_draw_wrapped(const char *s, float x, float y, float mw, int max, int px, int wt, uint32_t c, float tr, int al, float lh) { int n = text_wrap_count(s, mw, max, px, wt, tr); if (al == ALIGN_START) al = rtlOn ? ALIGN_RIGHT : ALIGN_LEFT; const char *p = s;
+  for (int i = 0; i < n; i++) { char b[400]; size_t k = 0, sp = 0; while (p[k] && k < 390) { b[k] = p[k]; b[k + 1] = 0; if (p[k] == ' ') sp = k; if (cw_of(b, px, wt) > mw && sp) { k = sp; break; } k++; } if (i == n - 1) { snprintf(b, sizeof b, "%s", p); k = strlen(p); } else b[k] = 0; text_draw(b, x, y + i * lh, px, wt, c, 0, mw, al); p += k; while (*p == ' ') p++; } return n; }
+#include "ui/btnrow.c"
+#define Q RQ
+#include "screens/recap.c"
+#undef Q
+static const char *dir; static char path_[400]; static const char *path(const char *n, int want) { snprintf(path_, sizeof path_, "%s/%s-%s%s.svg", dir ? dir : "", n, LG[lg], rtlOn ? "-rtl" : ""); return dir && want ? path_ : NULL; }
+static int nt; static void inside(const char *what, float x0, float x1) { nt = 0; CHECK(!noff && !ncl, "%s: what it pushed", what); for (int i = 0; i < nbox; i++) if (box[i].what == 't') { nt++; CHECK(box[i].x >= x0 - 1 && box[i].x + box[i].w <= x1 + 1 && box[i].y >= 0 && box[i].y + box[i].h <= SB_H + 4, "%s %s%s: words out (%.0f+%.0f, %.0f)", what, LG[lg], rtlOn ? " rtl" : "", box[i].x, box[i].w, box[i].y); } CHECK(nt > 0, "%s: words", what); }
+static const char PLOT[] = "Mentre la citt\xc3\xa0 si prepara alla festa, Anna scopre una lettera nascosta che cambia tutto quello che credeva di sapere su suo padre; Mario intanto accetta un lavoro che non avrebbe mai dovuto accettare, e quando la notte finisce uno dei due non torna a casa.";
+static void t_recap(void) {
+  if (!lg && !rtlOn) { double d = 86400; CHECK(recap_due(1000, 1000 + 15 * d) && !recap_due(1000, 1000 + 13 * d) && !recap_due(0, 1e9), "two weeks"); store_set("recapAfter", "0"); CHECK(!recap_due(1000, 1e9), "never"); store_set("recapAfter", "7"); CHECK(recap_due(1000, 1000 + 8 * d), "a week"); store_set("recapAfter", "14");
+    CHECK(recap_back(1000, 1060) == 0 && recap_back(1000, 1000 + 3600) == 5 && recap_back(1000, 1000 + 2 * d) == 10 && recap_back(1000, 1000 + 20 * d) == 20 && recap_back(0, 1e9) == 5, "a little before"); store_set("resumeBack", "false"); CHECK(recap_back(1000, 1e9) == 0, "off"); store_set("resumeBack", "true");
+    recap_open("S1 E4", PLOT, "x", 100); CHECK(recap_key(K_OK) == RECAP_GO && recap_key(K_BACK) == RECAP_GO && recap_key(K_STOP) == RECAP_CLOSE, "the remote"); CHECK(recap_tick(0.01f, 105) == RECAP_NONE && recap_tick(0.01f, 146) == RECAP_GO, "by itself"); recap_key(K_RIGHT); CHECK(recap_key(K_OK) == RECAP_START, "from its beginning"); CHECK(recap_tick(0.01f, 900) == RECAP_NONE, "someone is choosing: it waits"); recap_close(); CHECK(!recap_on() && recap_key(K_OK) == RECAP_NONE, "closed"); }
+  for (int s = 0; s < 2; s++) for (int l = 0; l < 3; l++) { char big[1100]; snprintf(big, sizeof big, "%s %s %s", PLOT, PLOT, PLOT); recap_open("S1 E4  \xc2\xb7  La lettera", l == 2 ? big : l ? "Una trama breve, di una riga sola." : PLOT, s ? T("You left {ep} at {t}") : "", 100); for (int i = 0; i < 60; i++) recap_tick(1 / 60.0f, 104); svg_open(path(s ? "recap-mid" : "recap", !l)); recap_draw(); svg_close(); inside("recap", 340, 1580); CHECK(recap_ptr(RQ.b.x[0] + 4, RQ.b.y + 4, 1) == RECAP_GO, "pointed at"); recap_close(); for (int i = 0; i < 60; i++) recap_tick(1 / 60.0f, 104); } }
+int main(int argc, char **argv) { dir = argc > 1 && argv[1][0] ? argv[1] : NULL; for (lg = 0; lg < NLG; lg++) for (rtlOn = 0; rtlOn < 2; rtlOn++) { const char *d = dir; if ((strcmp(LG[lg], "it") || rtlOn) && !(rtlOn && !lg)) dir = NULL; t_recap(); dir = d; } printf("%d checks, %d failed\n", checks, fails); return fails != 0; }

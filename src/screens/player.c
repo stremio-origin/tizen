@@ -355,7 +355,8 @@ static void pw_tick(void) { if (!P.pw.on) return; VidState pv = video_state(); d
    counted against this TV (core/best.c). A stream picked by hand keeps its choice: OK tries the next */
 static char autoUrl[SB_URL_MAX], autoVid[SB_VID]; static int autoTries, fmtRefNow; /* fmtRefNow: set by fail_reason (0x100: refused for its format, | the format blamed) */
 static void try_next(void);
-static void fail(const char *t) { if (live_title() && !P.isTrailer && P.open && !P.closing && live_failover(P.id, P.st.url[0] ? P.st.url : P.url)) { fprintf(stderr, "[player] %s: the channel's next stream instead\n", t); video_unload(); P.live = 0; P.quiet = 1; return; } /* a channel: another of its streams first */
+static int ready_failed(void);
+static void fail(const char *t) { if (ready_failed()) { fprintf(stderr, "[player] %s: the source made ready did not open, the others asked\n", t); fmtRefNow = 0; return; } if (live_title() && !P.isTrailer && P.open && !P.closing && live_failover(P.id, P.st.url[0] ? P.st.url : P.url)) { fprintf(stderr, "[player] %s: the channel's next stream instead\n", t); video_unload(); P.live = 0; P.quiet = 1; return; } /* a channel: another of its streams first */
   fprintf(stderr, "[player] %s | %s %s %s\n", t, P.type, P.id, P.vid); P.failed = 1; if (live_title()) live_reach_set(P.id, -1); /* (a channel that would not play: off air) */ video_unload(); P.live = 0;
   P.canNext = P.st.url[0] && strcmp(P.type, "other") && !P.isTrailer; if (P.canNext) best_skip(P.st.url); /* OK picks the best of the others */
   { int ref = fmtRefNow; fmtRefNow = 0;
@@ -1528,44 +1529,59 @@ static unsigned nxTok;
    it (the closest to this one: likeness), its index read alone (no subtitles, nothing played) and 48 pictures made
    from it, only while this one has a good buffer (seekprev's prep); kept on this device, so the next episode opens
    with them. A torrent never. */
-static struct { char vid[SB_VID], key[300]; unsigned tok; int has, done, prepped; double bs, at; Stream best; MkvSession *m; } NP;
-static void np_stop(void) { if (NP.m || NP.prepped) sp_prepare(NULL, NULL); if (NP.m) { mkv_close(NP.m); NP.m = NULL; } NP.tok++; NP.has = NP.done = NP.prepped = 0; }
+/* the same answers choose what the next episode will play, as next_auto would (a torrent too): it starts at once */
+static struct { char vid[SB_VID], src[SB_URL_MAX], key[300]; unsigned tok; int has, done, prepped, rhas; double bs, rbs, at, rat; Stream best, ready; MkvSession *m; } NP;
+static const char *src_now(void) { return P.st.url[0] ? P.st.url : P.url; }
+static void np_stop(void) { if (NP.m || NP.prepped) sp_prepare(NULL, NULL); if (NP.m) { mkv_close(NP.m); NP.m = NULL; } NP.tok++; NP.has = NP.done = NP.prepped = NP.rhas = 0; }
 static int likeness_to_this(const Stream *s) { __typeof__(P.nx) keep = P.nx; snprintf(P.nx.info, sizeof P.nx.info, "%s", P.sname); snprintf(P.nx.addon, sizeof P.nx.addon, "%s", P.saddon); snprintf(P.nx.url, sizeof P.nx.url, "%s", P.st.url[0] ? P.st.url : P.url); int v = likeness(s); P.nx = keep; return v; }
 static void np_part(StreamGroup *g, int gi, void *ud) { (void)gi;
-  if (P.open && (unsigned)(uintptr_t)ud == NP.tok && !NP.done) for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (!s->url[0] || s->p2p || strncmp(s->url, "http", 4)) continue;
-      int v = P.st.binge[0] && !strcmp(s->binge, P.st.binge) ? 1000 : likeness_to_this(s); if (!NP.has || v > NP.bs) { NP.bs = v; NP.best = *s; NP.has = 1; } }
+  if (P.open && (unsigned)(uintptr_t)ud == NP.tok && !NP.done) for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (!s->url[0]) continue; int direct = !s->p2p && !strncmp(s->url, "http", 4), can = can_play(s); if (!direct && !can) continue;
+      int v = P.st.binge[0] && !strcmp(s->binge, P.st.binge) ? 1000 : likeness_to_this(s); if (direct && (!NP.has || v > NP.bs)) { NP.bs = v; NP.best = *s; NP.has = 1; } if (can && (!NP.rhas || v > NP.rbs)) { NP.rbs = v; NP.ready = *s; NP.rhas = 1; } }
   free(g->items); }
-static void np_done(int total, void *ud) { (void)total; if (!P.open || (unsigned)(uintptr_t)ud != NP.tok || NP.done) return; NP.done = 1;
+static void np_done(int total, void *ud) { (void)total; if (!P.open || (unsigned)(uintptr_t)ud != NP.tok || NP.done) return; NP.done = 1; NP.rat = now_(); if (NP.rhas) fprintf(stderr, "[player] next episode: its source is ready (%s)\n", NP.ready.addon);
+  if (P.isP2p || dur() < 600 || !prev_enabled() || !prev_available()) return;
   if (!NP.has) { fprintf(stderr, "[player] next episode's previews: no direct or debrid stream for it\n"); return; }
   snprintf(NP.key, sizeof NP.key, "%s|%s|%.0f|0", P.id, NP.vid, NP.best.size); NP.m = mkv_open_keys(NP.best.url); NP.at = now_();
   fprintf(stderr, "[player] next episode's previews: made ahead from %s (%.1f GB)\n", NP.best.addon, NP.best.size / 1e9); }
 static void np_tick(void) {
-  if (!P.open || !P.started || !P.live || P.isTrailer || P.isP2p || !P.next.has || !P.next.vid[0] || !prev_enabled() || !prev_available() || live_title()) return;
-  double d = dur(); if (d < 600) return;
-  if (strcmp(NP.vid, P.next.vid)) { if (video_time() < d * 0.8) return; np_stop(); snprintf(NP.vid, sizeof NP.vid, "%s", P.next.vid); sb_streams(P.type, NP.vid, np_part, np_done, (void *)(uintptr_t)NP.tok); return; } /* (at 80 %: once for that episode) */
+  if (!P.open || !P.started || !P.live || P.isTrailer || !P.next.has || !P.next.vid[0] || live_title()) return;
+  double d = dur(); if (d < 60) return;
+  if (strcmp(NP.vid, P.next.vid) || strcmp(NP.src, src_now())) { if (video_time() < d * 0.8) return; np_stop(); snprintf(NP.vid, sizeof NP.vid, "%s", P.next.vid); snprintf(NP.src, sizeof NP.src, "%s", src_now()); sb_streams(P.type, NP.vid, np_part, np_done, (void *)(uintptr_t)NP.tok); return; } /* (at 80 %: once for that episode, and again from another source) */
   if (NP.m && !NP.prepped) { if (mkv_key_count(NP.m) >= 4) { sp_prepare(NP.m, NP.key); NP.prepped = 1; } else if (mkv_dead(NP.m) || now_() - NP.at > 30) { mkv_close(NP.m); NP.m = NULL; } } }
 static void nx_finish(void) {
   if (!P.nx.tok || P.nx.done) return; P.nx.done = 1; P.nx.tok = 0;
   if (P.nx.has) { Stream b = P.nx.best; play_stream(&b, P.nx.vid, 0); }
   else { snprintf(closeVid, sizeof closeVid, "%s", P.nx.vid); close_player(1, 0); }
 }
+static struct { int on; char url[SB_URL_MAX], vid[SB_VID], info[700], cur[SB_URL_MAX], addon[96], binge[96]; } RD; static char nxBad[SB_URL_MAX]; /* the one made ready, as it was started: what it takes to ask the others when it does not open (nxBad: that one left out) */
 static void nx_part(StreamGroup *g, int gi, void *ud) {
   (void)gi; if (P.open && P.nx.tok && (unsigned)(uintptr_t)ud == P.nx.tok && !P.nx.done) {
     /* the same bingeGroup is the addon's own word that it is the same kind of file: taken at once (the official rule) */
-    if (P.nx.binge[0]) for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (s->url[0] && can_play(s) && !strcmp(s->binge, P.nx.binge)) { P.nx.best = *s; P.nx.has = 1; P.nx.bs = 1000; free(g->items); fprintf(stderr, "[player] next episode: same binge group (%s)\n", P.nx.binge); nx_finish(); return; } }
-    for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (!s->url[0] || !can_play(s)) continue; int v = likeness(s); if (!P.nx.has || v > P.nx.bs) { P.nx.bs = v; P.nx.best = *s; P.nx.has = 1; } }
+    if (P.nx.binge[0]) for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (s->url[0] && strcmp(s->url, nxBad) && can_play(s) && !strcmp(s->binge, P.nx.binge)) { P.nx.best = *s; P.nx.has = 1; P.nx.bs = 1000; free(g->items); fprintf(stderr, "[player] next episode: same binge group (%s)\n", P.nx.binge); nx_finish(); return; } }
+    for (int i = 0; i < g->n; i++) { const Stream *s = &g->items[i]; if (!s->url[0] || !strcmp(s->url, nxBad) || !can_play(s)) continue; int v = likeness(s); if (!P.nx.has || v > P.nx.bs) { P.nx.bs = v; P.nx.best = *s; P.nx.has = 1; } }
     free(g->items); if (P.nx.has && P.nx.bs >= 95) nx_finish(); return; } /* same addon, quality, group: no need to wait for the slow ones */
   free(g->items);
 }
 static void nx_done(int total, void *ud) { (void)total; if (P.open && P.nx.tok && (unsigned)(uintptr_t)ud == P.nx.tok) nx_finish(); }
-static void next_auto(void) {
-  if (!P.next.has) { go_next(); return; }
-  mark_watched(); save_progress(1);
-  char nv[SB_VID], info[700], url[SB_URL_MAX], addon[96], binge[96]; snprintf(nv, sizeof nv, "%s", P.next.vid); snprintf(info, sizeof info, "%s", P.sname); snprintf(url, sizeof url, "%s", P.st.url[0] ? P.st.url : P.url); snprintf(addon, sizeof addon, "%s", P.saddon); snprintf(binge, sizeof binge, "%s", P.st.binge);
+#define READY_OLD 1200.0 /* an address chosen longer ago (a long pause) may not open any more */
+static void nx_ask(const char *nv, const char *info, const char *url, const char *addon, const char *binge) {
   prepare(nv, 0, 0);
   snprintf(P.nx.vid, sizeof P.nx.vid, "%s", nv); snprintf(P.nx.info, sizeof P.nx.info, "%s", info); snprintf(P.nx.binge, sizeof P.nx.binge, "%s", binge); snprintf(P.nx.url, sizeof P.nx.url, "%s", url); snprintf(P.nx.addon, sizeof P.nx.addon, "%s", addon);
   set_status(T("Finding the closest source\xe2\x80\xa6")); P.nx.tok = ++nxTok; if (!P.nx.tok) P.nx.tok = ++nxTok; P.nx.until = now_() + 15;
   sb_streams(P.type, nv, nx_part, nx_done, (void *)(uintptr_t)P.nx.tok);
+}
+static int ready_failed(void) { /* it never showed a picture: the others, as if nothing had been ready */
+  if (!RD.on || strcmp(RD.url, P.st.url) || strcmp(RD.vid, P.vid)) { RD.on = 0; return 0; } RD.on = 0; if (!P.open || P.closing || P.played > 0) return 0;
+  static __typeof__(RD) r; r = RD; snprintf(nxBad, sizeof nxBad, "%s", r.url); nx_ask(r.vid, r.info, r.cur, r.addon, r.binge); return 1; }
+static void next_auto(void) {
+  if (!P.next.has) { go_next(); return; }
+  mark_watched(); save_progress(1);
+  char nv[SB_VID], info[700], url[SB_URL_MAX], addon[96], binge[96]; snprintf(nv, sizeof nv, "%s", P.next.vid); snprintf(info, sizeof info, "%s", P.sname); snprintf(url, sizeof url, "%s", P.st.url[0] ? P.st.url : P.url); snprintf(addon, sizeof addon, "%s", P.saddon); snprintf(binge, sizeof binge, "%s", P.st.binge);
+  nxBad[0] = 0; RD.on = 0;
+  if (NP.rhas && NP.done && !strcmp(NP.vid, nv) && !strcmp(NP.src, url) && now_() - NP.rat < READY_OLD) { /* chosen while this one was ending */
+    static Stream s; s = NP.ready; RD.on = 1; snprintf(RD.url, sizeof RD.url, "%s", s.url); snprintf(RD.vid, sizeof RD.vid, "%s", nv); snprintf(RD.info, sizeof RD.info, "%s", info); snprintf(RD.cur, sizeof RD.cur, "%s", url); snprintf(RD.addon, sizeof RD.addon, "%s", addon); snprintf(RD.binge, sizeof RD.binge, "%s", binge);
+    fprintf(stderr, "[player] next episode: the source made ready\n"); play_stream(&s, nv, 0); return; }
+  nx_ask(nv, info, url, addon, binge);
 }
 static void go_next(void) {
   if (P.next.has && !P.nextTried) { P.nextTried = 1; next_auto(); }

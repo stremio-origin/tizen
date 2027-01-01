@@ -295,6 +295,7 @@ void asssubs_tick(double t, double rate, int playing, double fps, float vx, floa
 static float brightK = 1; void asssubs_brightness(float k) { brightK = k <= 0 ? 1 : k > 1 ? 1 : k; } /* the viewer's subtitle brightness: the colours toward black */
 void asssubs_sample(int on) { Inst *A = cur; if (!A) return; on = !!on; pthread_mutex_lock(&A->mu); if (A->sample != on) { A->sample = on; pthread_cond_signal(&A->cv); } pthread_mutex_unlock(&A->mu); }
 int asssubs_visible(void) { return cur && shown.n > 0 && shown.fw > 0; } /* a styled line on screen now */
+int asssubs_boxes(float (*b)[4], int max) { int n = 0; if (cur && shown.fw > 0) for (int i = 0; i < shown.n && n < max; i++) { const Piece *p = &shown.p[i]; if ((p->color & 0xff) == 0xff) { continue; } /* (clear) */ float kx = 1920.0f / shown.fw, ky = 1080.0f / shown.fh; b[n][0] = p->x * kx; b[n][1] = p->y * ky; b[n][2] = p->w * kx; b[n][3] = p->h * ky; n++; } return n; }
 void asssubs_draw(void) {
   if (!cur || !shown.n || shown.fw <= 0) return;
   float kx = 1920.0f / shown.fw, ky = 1080.0f / shown.fh;

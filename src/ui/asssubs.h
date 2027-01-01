@@ -18,6 +18,7 @@ int  asssubs_ready(void);                           /* on, and its first frame h
 void asssubs_tick(double t, double rate, int playing, double fps, float vx, float vy, float vw, float vh, int videoW, int videoH, float scale);
 void asssubs_draw(void);
 void asssubs_sample(int on);  /* the style being set: with no line due, the file's nearest line shown in its own style */
+int  asssubs_boxes(float (*b)[4], int max); /* its pieces' places (x, y, w, h in layout units), where they end up when they glide */
 int  asssubs_visible(void); /* a styled line is on screen now (none between lines) */
 void asssubs_brightness(float k);   /* the subtitle brightness (0.4..1): the colours toward black */
 void asssubs_set_line(double pct);                 /* raise the dialogue lines this % of the picture (0: where the script puts them) */

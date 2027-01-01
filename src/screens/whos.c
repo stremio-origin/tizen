@@ -6,6 +6,7 @@
 #include "screens/player.h"
 #include "screens/welcome.h"
 #include "core/profiles.h"
+#include "core/hidewatched.h"
 #include "core/app.h"
 #include "core/keys.h"
 #include "core/hit.h"
@@ -447,7 +448,8 @@ void whos_person_refresh(void) {
   const char *lang = getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto"), *want = strcmp(lang, "auto") ? lang : i18n_tv_lang();
   if (strcmp(want, i18n_lang())) { i18n_init(plat_asset_dir(), lang); text_set_rtl(i18n_rtl()); text_gc(); topNav.laidOut = 0; } /* (this person's language against the one on screen: read again only when they differ; it once compared with what the switch before had set, and a language changed in Settings meanwhile stuck to the next person) */
   accent_apply(); app_refresh_boards();
-  { static unsigned sig; unsigned s = sb_addons_sig(); if (sig && s != sig) { extern void board_addons_changed(void); board_addons_changed(); fprintf(stderr, "[profiles] this profile's addons differ: Home and Discover made again\n"); } sig = s; } } /* (addons on and off are a person's) */
+  { static unsigned sig; unsigned s = sb_addons_sig(); if (hide_watched_on()) { s = (s ^ 1u) * 16777619u; for (const char *p = profiles_active(); *p; p++) s = (s ^ (unsigned char)*p) * 16777619u; } /* (what this person has watched is left out: nothing kept of the rows of the one before) */
+    if (sig && s != sig) { extern void board_addons_changed(void), board_refresh_current(void); board_addons_changed(); if (app_is_board(SCR)) board_refresh_current(); fprintf(stderr, "[profiles] this profile's addons or watched titles differ: Home and Discover made again\n"); } sig = s; } } /* (addons on and off are a person's) */
 void whos_init(void) { profiles_on_switch(whos_person_refresh); }
 void profcarry_applied(void) { whos_person_refresh(); } /* (the account brought new preferences or profiles: the pages again, once) */
 /* a cast that ended with nobody chosen: the page, the caster's face in focus (one OK; a locked one stays locked) */

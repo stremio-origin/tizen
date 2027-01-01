@@ -55,6 +55,7 @@
 #include "ui/subfonts.h"
 #include "ui/asssubs.h"
 #include "screens/pstudio.h"
+#include "core/filler.h"
 
 /* ---- the stream's text, read for the info chips: resolution, HDR, audio ---- */
 static void lower(const char *s, char *out, size_t cap) { size_t i = 0; for (; s[i] && i + 1 < cap; i++) out[i] = (char)tolower((unsigned char)s[i]); out[i] = 0; }
@@ -120,7 +121,7 @@ static struct {
   int open, closing, live, failed, started; double openedAt;
   char type[16], id[SB_ID], vid[SB_VID], name[256], logo[512], bg[512], poster[512], sname[600], saddon[96], url[SB_URL_MAX], alt[SB_URL_MAX], relay[SB_URL_MAX]; int altTried, p2pRetried, relayOff; char hdrNow[24], hdrTrail[120]; int hdrN; double hdrAt; /* (the HDR mode the TV reported through the film: its changes, for the reports) */ double lastPos; int quiet, adopt, isTrailer, isHls, liveStream, hlsVod; /* liveStream: its HLS playlist has no end (a live broadcast); hlsVod: it has an end (a replay) */
   cJSON *meta; const cJSON *videos; int season, episode; char epTitle[256], year[8], genre[64];
-  struct { int has; char vid[SB_VID], se[32], title[256], thumb[512], ov[600]; } next; int sim; double startAt;
+  struct { int has, skip; /* skip: filler episodes gone past to it (core/filler.h) */ char vid[SB_VID], se[32], title[256], thumb[512], ov[600]; } next; int sim; double startAt;
   struct { int has, tried; double at; char id[16], name[160], poster[400], bg[400], part[64]; } coll; /* a film in a collection: the next one */
   int mode; /* 0 video 1 osd 2 tray 3 prompt */ int row; /* 0 btns 1 bar */ int bIdx;
   struct { const char *id; const char *icon; char lb[48]; int big, nx; float x0, x, y, w, lw; Mo dx; } btns[MAXBTN]; int nbtn, nL;
@@ -1558,9 +1559,10 @@ static void nx_part(StreamGroup *g, int gi, void *ud) {
   free(g->items);
 }
 static void nx_done(int total, void *ud) { (void)total; if (P.open && P.nx.tok && (unsigned)(uintptr_t)ud == P.nx.tok) nx_finish(); }
+static void filler_say(void) { if (!P.next.skip) return; char n[12]; snprintf(n, sizeof n, "%d", P.next.skip); toast(T1("Filler episodes skipped: {n}", "n", n), 3500, NULL); fprintf(stderr, "[filler] %s skipped\n", n); }
 static void next_auto(void) {
   if (!P.next.has) { go_next(); return; }
-  mark_watched(); save_progress(1);
+  filler_say(); mark_watched(); save_progress(1);
   char nv[SB_VID], info[700], url[SB_URL_MAX], addon[96], binge[96]; snprintf(nv, sizeof nv, "%s", P.next.vid); snprintf(info, sizeof info, "%s", P.sname); snprintf(url, sizeof url, "%s", P.st.url[0] ? P.st.url : P.url); snprintf(addon, sizeof addon, "%s", P.saddon); snprintf(binge, sizeof binge, "%s", P.st.binge);
   prepare(nv, 0, 0);
   snprintf(P.nx.vid, sizeof P.nx.vid, "%s", nv); snprintf(P.nx.info, sizeof P.nx.info, "%s", info); snprintf(P.nx.binge, sizeof P.nx.binge, "%s", binge); snprintf(P.nx.url, sizeof P.nx.url, "%s", url); snprintf(P.nx.addon, sizeof P.nx.addon, "%s", addon);
@@ -1569,7 +1571,7 @@ static void next_auto(void) {
 }
 static void go_next(void) {
   if (P.next.has && !P.nextTried) { P.nextTried = 1; next_auto(); }
-  else if (P.next.has) { mark_watched(); snprintf(closeVid, sizeof closeVid, "%s", P.next.vid); close_player(1, 0); }
+  else if (P.next.has) { filler_say(); mark_watched(); snprintf(closeVid, sizeof closeVid, "%s", P.next.vid); close_player(1, 0); }
   else if (P.sim) close_player(0, 1);
 }
 
@@ -2127,6 +2129,7 @@ static void fill_from_meta(void) {
       int ce = (int)js_num(cur, "episode", -1), seen = 0; const cJSON *after = NULL;
       cJSON_ArrayForEach(v, P.videos) { if (ce >= 0 && (int)js_num(v, "episode", -1) == ce + 1) { nxt = v; break; } if (seen && !after) after = v; if (v == cur) seen = 1; }
       if (!nxt) nxt = after; }
+    P.next.skip = 0; filler_ask(); if (nxt && filler_skip_on()) { int sk = 0; const cJSON *f = filler_next(P.vid, P.videos, &sk); if (f && sk) { nxt = f; P.next.skip = sk; } } /* (past the filler, when asked for; nothing but filler left: the next one as ever) */
     if (nxt) { const char *rel = js_str(nxt, "released", ""); struct tm tm; memset(&tm, 0, sizeof tm); if (strlen(rel) >= 10 && sscanf(rel, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) == 3) { tm.tm_year -= 1900; tm.tm_mon--; if (timegm(&tm) > time(NULL)) nxt = NULL; } } /* not out yet */
     if (cur) snprintf(P.epTitle, sizeof P.epTitle, "%s", js_str(cur, "name", js_str(cur, "title", "")));
     if (nxt) { P.next.has = 1; snprintf(P.next.vid, 80, "%s", js_str(nxt, "id", "")); if (js_num(nxt, "season", -1) >= 0) snprintf(P.next.se, 32, "S%d · E%d", (int)js_num(nxt, "season", 0), (int)js_num(nxt, "episode", 0)); else if (js_num(nxt, "episode", -1) >= 0) snprintf(P.next.se, 32, "E%d", (int)js_num(nxt, "episode", 0)); else P.next.se[0] = 0; snprintf(P.next.title, 256, "%s", js_str(nxt, "name", js_str(nxt, "title", ""))); snprintf(P.next.thumb, 512, "%s", js_str(nxt, "thumbnail", "")); snprintf(P.next.ov, 600, "%s", js_str(nxt, "overview", js_str(nxt, "description", ""))); }
@@ -2863,6 +2866,7 @@ void player_tick(float dt) {
     if (vs == VID_ENDED && !P.ended && live_reload("the stream ended")) vs = video_state();
     if (vs == VID_ENDED && !P.ended) { P.ended = 1; int wf = wrong_file(); if (!wf) scrobble_player_end(video_time(), dur(), 1); save_progress(1); mark_watched(); if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") && P.next.has && !wf) P.endGoAt = now_() + 0.6; else close_player(0, 0); }
     if (P.endGoAt && now_() >= P.endGoAt) { P.endGoAt = 0; go_next(); if (!P.open || P.closing) return; }
+    { static unsigned fv; if (P.videos && fv != filler_version()) { fv = filler_version(); if (filler_skip_on() && !NP.m && !NP.prepped) { P.next.has = 0; fill_from_meta(); build_btns(); } } } /* (the fillers' list came after the episode: what comes next, again) */
     check_prompt();
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused()) prompt_go(0);
     else if (P.prompt.autoN && P.prompt.k == 3 && now_() - P.prompt.t0 >= 10) { P.prompt.autoN = 0; next_auto(); }

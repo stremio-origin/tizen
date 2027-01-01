@@ -131,6 +131,21 @@ void qrcard_show_tserver(void (*onClose)(void *ud), void *ud) {
   char url[600]; httpd_url("/ts", url, sizeof url); tsGen0 = p2p_server_gen();
   QrCardOpts o; memset(&o, 0, sizeof o); o.title = T("Torrent server"); o.sub = T("Scan with your phone and type the address of a computer running stremio-service. Empty: torrents download here"); o.url = url;
   o.check = ts_check; o.doneTitle = T("Saved"); o.doneSub = NULL; o.doneHold = 1.4f; o.onClose = onClose; o.ud = ud; qrcard_show(&o); }
+/* Settings > Profiles > Copy of this profile: a copy made as the card opens, for the phone to keep; one sent back is put
+   in place here, on the main thread. The card goes once either is done; the page answers only while it is open */
+#include "core/backup.h"
+#include "core/profiles.h"
+#include <stdlib.h>
+#include <time.h>
+static struct { int saved, put; } bk;
+static int backup_main(void) { return !strcmp(profiles_active(), PROF_MAIN); }
+static int backup_check(void *ud) { (void)ud; char *in = httpd_backup_in(); if (in) { int n = 0, r = backup_take(in, backup_main(), &n); free(in); httpd_backup_said(r); if (r == BACKUP_OK) { bk.put = 1; return 1; } } return httpd_backup_saved() > bk.saved; }
+static void backup_closed(void *ud) { (void)ud; httpd_backup_offer(NULL, NULL); if (bk.put) { bk.put = 0; extern void board_addons_changed(void); board_addons_changed(); profiles_reloaded(); } } /* (the library, its marks, language, colours and rows again, as after a switch of person) */
+void qrcard_show_backup(void) {
+  const Profile *p = profiles_get(profiles_active()); time_t t = time(NULL); struct tm m; localtime_r(&t, &m); char day[12], file[64], url[600]; strftime(day, sizeof day, "%Y-%m-%d", &m); snprintf(file, sizeof file, "origin-stremio-%s.json", day);
+  bk.put = 0; bk.saved = httpd_backup_saved(); httpd_url("/backup", url, sizeof url); httpd_backup_offer(backup_make(p ? p->name : "", day, backup_main()), file);
+  QrCardOpts o; memset(&o, 0, sizeof o); o.title = T("Copy of this profile"); o.sub = T("Scan with your phone: keep the copy there, or put one back. Settings, rated titles and pinned channels; never passwords or addons"); o.url = url;
+  o.check = backup_check; o.doneTitle = T("Done"); o.doneHold = 1.6f; o.onClose = backup_closed; qrcard_show(&o); }
 /* Settings > Keys > Ratings and reviews: the Trakt client id page; onClose(hasKey, ud) once it is closed */
 static struct { void (*cb)(int, void *); void *ud; unsigned gen; } tk;
 static int trakt_check(void *ud) { (void)ud; return trakt_has_key() && trakt_generation() != tk.gen; }

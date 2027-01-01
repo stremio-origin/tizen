@@ -128,6 +128,7 @@ void profiles_on_switch(void (*h)(void)) { if (nhooks < 16) hooks[nhooks++] = h;
 static struct { pthread_mutex_t mu; int busy, ready; char id[12]; cJSON *tree; } SWT = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static void set_active(const char *id) { cJSON *p = pl(); if (!p) return; cJSON_DeleteItemFromObjectCaseSensitive(p, "active"); cJSON_AddStringToObject(p, "active", id); store_root_set_node("profiles", p); }
 static void run_hooks(void) { for (int i = 0; i < nhooks; i++) hooks[i](); }
+void profiles_reloaded(void) { run_hooks(); }
 static void use_main_now(void) { if (!store_person_on() && profiles_is_main()) return; store_person_attach(NULL, NULL); set_active(PROF_MAIN); fprintf(stderr, "[profiles] in use: main\n"); run_hooks(); }
 static cJSON *read_person(const char *id) { char f[1200]; profiles_file_of(id, f, sizeof f); int bad = 0; cJSON *t = store_read_json(f, &bad); if (!t || !cJSON_IsObject(t)) { cJSON_Delete(t); t = cJSON_CreateObject(); } return t; } /* (absent or unreadable: an empty profile, never another person's data) */
 static void *switch_run(void *a) { (void)a; plat_thread_background(5); char id[12]; pthread_mutex_lock(&SWT.mu); snprintf(id, sizeof id, "%s", SWT.id); pthread_mutex_unlock(&SWT.mu);

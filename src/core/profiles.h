@@ -60,6 +60,7 @@ void profiles_pin_right(void);
 int  profiles_use(const char *id);
 int  profiles_switching(void);
 void profiles_tick(void);
+void profiles_reloaded(void);                              /* the store of the one in use was written over (a copy put back): the hooks run, as after a switch */
 void profiles_on_switch(void (*hook)(void));               /* run after every switch (up to 16 hooks) */
 
 /* a person's file beside the store: "trakt.auth" -> "trakt.auth" for main, "trakt-<id>.auth" for an extra profile */

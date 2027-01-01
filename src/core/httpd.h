@@ -10,7 +10,7 @@
 
 /* on (or kept on) for 15 more minutes; the pages take the app's current language. 0 = the port is taken */
 int  httpd_start(void);
-/* the address to put in a QR: "http://<LAN IP>:8099/t/<token><suffix>" (suffix "", "/tmdb", "/trakt", "/ts", "/note");
+/* the address to put in a QR: "http://<LAN IP>:8099/t/<token><suffix>" (suffix "", "/tmdb", "/trakt", "/ts", "/note", "/backup");
    0 (and "") when the TV has no network address. Starts the server. */
 int  httpd_url(const char *suffix, char *out, size_t cap);
 /* the address as shown under a code, the token hidden ("/t/••••") */
@@ -33,4 +33,11 @@ void httpd_set_key_handler(int (*fn)(const char *key));
 void httpd_set_trakt_handler(int (*fn)(const char *key));
 /* the torrent server page's Save (core/p2p.c): 1 = an address it takes ("" clears it) */
 void httpd_set_ts_handler(int (*fn)(const char *key));
+/* a profile's copy (core/backup.h), only while its card is open. offer: the text the phone can keep (taken; NULL: the card
+   is closed) and its file's name; saved: how many times it was; in: one the phone sent back (the caller frees it), NULL
+   none; said: how that went (BACKUP_*) */
+void  httpd_backup_offer(char *text, const char *file);
+int   httpd_backup_saved(void);
+char *httpd_backup_in(void);
+void  httpd_backup_said(int st);
 #endif

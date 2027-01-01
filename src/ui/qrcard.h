@@ -29,4 +29,6 @@ void qrcard_show_tmdb(void (*onClose)(int hasKey, void *ud), void *ud);
 void qrcard_show_trakt(void (*onClose)(int hasKey, void *ud), void *ud);
 /* Settings > Playback > Torrent server: its page (this device only) */
 void qrcard_show_tserver(void (*onClose)(void *ud), void *ud);
+/* Settings > Profiles > Copy of this profile: its page (core/backup.h) */
+void qrcard_show_backup(void);
 #endif

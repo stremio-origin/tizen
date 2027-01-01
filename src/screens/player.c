@@ -55,6 +55,10 @@
 #include "ui/subfonts.h"
 #include "ui/asssubs.h"
 #include "screens/pstudio.h"
+#include "core/credits.h"
+#include "core/speakers.h"
+#include "screens/castrow.h"
+#include "screens/faces.h"
 
 /* ---- the stream's text, read for the info chips: resolution, HDR, audio ---- */
 static void lower(const char *s, char *out, size_t cap) { size_t i = 0; for (; s[i] && i + 1 < cap; i++) out[i] = (char)tolower((unsigned char)s[i]); out[i] = 0; }
@@ -182,6 +186,7 @@ static MkvSession *mkv;            /* the subtitle reader of the stream playing 
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
 static int closeColl; static Item closeCollIt; /* closing for the next film of a collection: its page */
+static int closeWho; static Item closeWhoIt; /* closing for someone of its cast: what else they were in */
 static void show_osd(int keepFocus);
 static void paint_prompt(void);
 static void hide_osd(void);
@@ -1328,6 +1333,7 @@ static void build_btns(void) {
   else if (!live_title()) B("subs", "p_subs", T("Subtitles"), 0); /* (a live channel: none to choose) */
   if (!P.isTrailer) B("aud", "p_aud", T("Audio"), 0);
   if (!P.isTrailer && !live_title()) B("spd", "", T("Speed"), 0); /* (its face: the speed, as a number) */
+  if (!P.isTrailer && !live_title() && !no_lib()) B("cast", "p_cast", T("Who’s in it"), 0);
   const char *am = !strcmp(P.aspect, "fill") ? "Fill the screen" : !strcmp(P.aspect, "zoom") ? "Zoom" : "Original"; B("asp", "p_asp", T(am), 0);
   #undef B
   P.nbtn = i; if (P.bIdx >= i) P.bIdx = 0; if (fid) for (int k = 0; k < i; k++) if (!strcmp(P.btns[k].id, fid)) P.bIdx = k;
@@ -1343,6 +1349,7 @@ static int btn_index(const char *id) { for (int i = 0; i < P.nbtn; i++) if (!str
 static void arm_hide(void) { P.hideAt = now_() + 5; }
 static void chips_in(void);
 static void show_osd(int keepFocus) {
+  if (P.mode >= 8) return; /* (a card has the keys: the controls came up behind it and stayed once it was gone, and Back then closed the film) */
   if (P.mode == 0) { P.mode = 1; if (!keepFocus) { P.row = 0; P.bIdx = 0; } }
   { const char *e = getenv("SB_PLAY_BTN"); if (e && !keepFocus) { int b = btn_index(e); if (b >= 0) { P.row = 0; P.bIdx = b; } } } /* (development: SB_PLAY_BTN=spd: the controls come up on that button) */
   int was = P.osd; P.skm = 0; P.osd = 1; arm_hide();
@@ -2034,9 +2041,41 @@ static void pos_key(int k) {
   if (k == K_UP) pos_change(1); else if (k == K_DOWN) pos_change(-1); else if (k == K_OK) pos_close(); else if (k == K_LEFT || k == K_RIGHT) nudge_start(&P.nudge, k); }
 static struct { float y, h, ux, uw, dx, dw, ox, ow; } PZ; /* the card's parts, for the pointer */
 static void hub_from_player(void) { close_tray(); P.osd = 0; P.mode = 6; hub_open(1, P.id); } /* the live hub over the channel playing (mode 6) */
+/* ---- who's in it (screens/castrow.h, mode 11): the film held, its people, who spoke in the last three minutes first;
+   OK on someone closes the film at its place and opens what else they were in ---- */
+static struct { int res, faces; double at; unsigned tok; } CR; /* res: it was playing */
+static void speakers_now(Speakers *s) { memset(s, 0, sizeof *s); double t = video_time() - P.subDelay, a = t - 180;
+  if (!strncmp(P.curSub, "emb:", 4)) { if (!SL.mkv || !mkv) return; int tr = atoi(P.curSub + 4); static char tb[4096]; MkvLine ls[8]; for (double u = a > 0 ? a : 0; u <= t; u += 0.8) { int n = mkv_lines_at(mkv, tr, u, ls, 8, tb, sizeof tb); for (int i = 0; i < n; i++) speakers_add(s, ls[i].t, ls[i].s); } }
+  else for (int i = 0; i < P.ncues; i++) if (P.cues[i].s >= a && P.cues[i].s <= t) speakers_add(s, P.cues[i].t, P.cues[i].s); }
+static void on_cast_face(int i, const char *id, const char *img, void *ud) { if ((unsigned)(uintptr_t)ud != CR.tok || !castrow_on()) return; CastWho *w = castrow_at(i); if (w) { snprintf(w->imdb, sizeof w->imdb, "%s", id); snprintf(w->img, sizeof w->img, "%s", img); } }
+static void cast_fill(void) {
+  if (!castrow_loading()) return; const Credit *c = NULL; int n = 0, ep = !strcmp(P.type, "series") && P.season > 0 && P.episode > 0;
+  if (ep) n = credits_episode(P.id, P.season, P.episode, &c); if (!n) n = credits_get(P.type, P.id, &c); if (n < 0) { if (now_() - CR.at < 8) return; n = 0; }
+  static CastWho w[CASTROW_MAX]; int k = 0; Speakers sp; speakers_now(&sp); memset(w, 0, sizeof w);
+  for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n && k < CASTROW_MAX; i++) { if ((c[i].kind == CRED_CAST) != !pass) continue; int dup = 0; for (int q = 0; q < k && !dup; q++) dup = !strcmp(w[q].name, c[i].name); if (dup) continue;
+    snprintf(w[k].name, sizeof w[k].name, "%s", c[i].name); snprintf(w[k].role, sizeof w[k].role, "%s", c[i].kind == CRED_DIRECTOR ? T("Director") : c[i].kind == CRED_WRITER ? T("Writer") : c[i].role); snprintf(w[k].img, sizeof w[k].img, "%s", c[i].img); w[k].tid = c[i].tid; w[k++].spoke = pass ? -1 : speakers_last(&sp, c[i].role); }
+  if (!k && P.meta) { const cJSON *e; const char *nm[16]; cJSON_ArrayForEach(e, js_arr(P.meta, "cast")) if (cJSON_IsString(e) && k < 16) { snprintf(w[k].name, sizeof w[k].name, "%s", e->valuestring); w[k++].spoke = -1; } /* (no TMDB key: the addon's names, their faces as the title's page finds them) */
+    if (!k) cJSON_ArrayForEach(e, js_arr(P.meta, "links")) if (!strcasecmp(js_str(e, "category", ""), "cast") && k < 16) { snprintf(w[k].name, sizeof w[k].name, "%s", js_str(e, "name", "")); w[k++].spoke = -1; }
+    castrow_set(w, k); for (int i = 0; i < k; i++) nm[i] = castrow_at(i)->name; if (k) { CR.faces = 1; faces_find(nm, k, P.name, on_cast_face, (void *)(uintptr_t)CR.tok); } }
+  else castrow_set(w, k);
+  fprintf(stderr, "[cast] %d people, %d heard by name\n", k, sp.n); }
+static void cast_open(void) {
+  if (!P.live || P.closing || live_title()) return; char sub[320] = ""; if (P.episode > 0) { if (P.season >= 0) snprintf(sub, sizeof sub, "S%d E%d", P.season, P.episode); else snprintf(sub, sizeof sub, "E%d", P.episode); if (P.epTitle[0]) { size_t l = strlen(sub); snprintf(sub + l, sizeof sub - l, "  \xc2\xb7  %.250s", P.epTitle); } } else snprintf(sub, sizeof sub, "%s", P.name);
+  if (P.prompt.autoN) { P.prompt.autoN = 0; paint_prompt(); } /* (the next episode counting down: the card stays, the count stops) */ CR.res = !paused(); CR.at = now_(); CR.tok++; CR.faces = 0; if (CR.res) { video_pause(); save_progress(1); } P.osd = 0; P.mode = 11; castrow_open(sub); cast_fill(); }
+static void cast_shut(void) { if (CR.faces) { faces_cancel(); CR.faces = 0; } CR.tok++; castrow_close(); }
+static void cast_go(const char *id) { const CastWho *w = castrow_sel(); if (!w) return; if (!id || !*id) { toast(T("No films found for this person"), 2600, NULL); return; }
+  memset(&closeWhoIt, 0, sizeof closeWhoIt); snprintf(closeWhoIt.type, sizeof closeWhoIt.type, "person"); snprintf(closeWhoIt.id, sizeof closeWhoIt.id, "%s", id); snprintf(closeWhoIt.name, sizeof closeWhoIt.name, "%s", w->name); snprintf(closeWhoIt.poster, sizeof closeWhoIt.poster, "%s", w->img); closeWho = 1; cast_shut(); P.mode = 0; close_player(0, 0); }
+static void on_cast_id(const char *imdb, void *ud) { if ((unsigned)(uintptr_t)ud == CR.tok && P.open && !P.closing && P.mode == 11) cast_go(imdb); }
+static void cast_done(int r) {
+  if (r == CASTROW_CLOSE) { cast_shut(); P.mode = 0; if (CR.res && video_state() != VID_PLAYING) play_on(); }
+  else if (r == CASTROW_PICK) { const CastWho *w = castrow_sel(); if (!w) return; if (w->imdb[0] || !w->tid) cast_go(w->imdb); else { CR.tok++; credits_person_imdb(w->tid, on_cast_id, (void *)(uintptr_t)CR.tok); } } }
+/* its clock, its people as they come, and what closes it from outside: another film, the phone playing on */
+static void cast_run(float dt) { castrow_tick(dt);
+  if (!P.open || P.closing || P.mode != 11) { if (castrow_on()) cast_shut(); } else { if (CR.faces) faces_tick(); cast_fill(); if (video_state() == VID_PLAYING && now_() - CR.at > 1.5) { cast_shut(); P.mode = 0; } } }
 static void act(const char *id) {
   if (!strcmp(id, "pp")) toggle(); else if (!strcmp(id, "beg")) from_start(); else if (!strcmp(id, "asp")) next_aspect(); else if (!strcmp(id, "spd")) next_speed(); else if (!strcmp(id, "nxt")) next_auto(); else if (!strcmp(id, "cc")) cc_toggle();
   else if (!strcmp(id, "chn")) { hub_from_player(); return; }
+  else if (!strcmp(id, "cast")) { cast_open(); return; }
   else open_tray(!strcmp(id, "eps") ? 1 : !strcmp(id, "src") ? 2 : !strcmp(id, "aud") ? 3 : 4);
   arm_hide();
 }
@@ -2064,6 +2103,7 @@ void player_key(int k, int down) {
   if (P.failed && P.canNext && k == K_OK) { try_next(); return; }
   if (!P.started || !P.live || P.failed) { if (k == K_BACK || k == K_EXIT) close_player(0, 0); return; } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
+  if (P.mode == 11 && k != K_STOP && k != K_EXIT) { cast_done(castrow_key(app_mirror_key(k))); return; } /* who's in it */
   if (P.mode == 7) { if (k == K_STOP || k == K_EXIT) { pstudio_abort(); close_player(0, 0); } else pstudio_key(app_mirror_key(k)); return; } /* the Player studio over the film: every key is its own */
   if ((P.mode == 4 || P.mode == 5) && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) { if (k == K_PLAYPAUSE || (k == K_PLAY) == paused()) toggle(); return; } /* the card stays: the controls don't come */
   if (k == K_PLAY) { if (paused()) play_on(); show_osd(1); return; }
@@ -2554,6 +2594,7 @@ static void close_step(void) {
     if (closeNext && closeVid[0]) { DetailParams p; memset(&p, 0, sizeof p); p.it = lib_item(); snprintf(p.it.videoId, sizeof p.it.videoId, "%s", closeVid); p.openStreams = 1; closeVid[0] = 0; app_go(SCR_DETAIL, &p, 0); }
     else if (closeSim) { DetailParams p; memset(&p, 0, sizeof p); p.it = lib_item(); app_go(SCR_SIM, &p, 0); }
     else if (closeColl) { closeColl = 0; DetailParams p; memset(&p, 0, sizeof p); p.it = closeCollIt; p.openStreams = 1; app_go(SCR_DETAIL, &p, 0); }
+    else if (closeWho) { closeWho = 0; DetailParams p; memset(&p, 0, sizeof p); p.it = closeWhoIt; app_go(SCR_SIM, &p, 0); }
     else accent_scope(SCR == SCR_DETAIL ? P.id : NULL, P.poster, P.logo); }
   if (P.exitFade && P.in.v <= 0.001f && !P.in.on) { finish_close(); }
 }
@@ -2743,6 +2784,7 @@ void player_away(int behind) {
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
 void player_tick(float dt) {
   speed_tick(); taste_watch_tick(dt);
+  cast_run(dt);
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
   status_tick(); pw_tick(); ps_tick(); if (getenv("SB_PREV_LOG")) sp_dev_log(); { static double npAt; if (now_() - npAt > 1) { npAt = now_(); np_tick(); } }
@@ -2848,7 +2890,7 @@ void player_tick(float dt) {
     if (P.ssOn && !paused()) ss_exit();
     /* (the player has no screensaver of its own any more: the app's one comes over a paused film) */
     if (paused()) { if (!P.pzSince) P.pzSince = now_(); } else P.pzSince = 0; /* (how long it has been paused, any way) */
-    int pz = paused() && P.mode != 2 && P.mode != 7 && !P.pw.on; if (pz && !P.pausedShown) { if (!P.pausedAt) P.pausedAt = now_(); if (now_() - P.pausedAt > 0.35) { P.pausedShown = 1; show_osd(1); } }
+    int pz = paused() && P.mode != 2 && P.mode < 7 && !P.pw.on; if (pz && !P.pausedShown) { if (!P.pausedAt) P.pausedAt = now_(); if (now_() - P.pausedAt > 0.35) { P.pausedShown = 1; show_osd(1); } }
     else if (!pz) { P.pausedAt = 0; P.pausedShown = 0; }
     if (P.seekT >= 0 && now_() >= P.seekCommitAt) commit_seek();
     if (P.seekSnapAt) { static int stalled; double tn = now_(); /* (SB_SEEKSNAP: a committed seek's time to playing again, its picture there) */
@@ -2862,6 +2904,7 @@ void player_tick(float dt) {
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) save_progress(0);
     if (vs == VID_ENDED && !P.ended && live_reload("the stream ended")) vs = video_state();
     if (vs == VID_ENDED && !P.ended) { P.ended = 1; int wf = wrong_file(); if (!wf) scrobble_player_end(video_time(), dur(), 1); save_progress(1); mark_watched(); if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") && P.next.has && !wf) P.endGoAt = now_() + 0.6; else close_player(0, 0); }
+    if (P.mode == 11) return; /* (asking: nothing starts, nothing else comes up) */
     if (P.endGoAt && now_() >= P.endGoAt) { P.endGoAt = 0; go_next(); if (!P.open || P.closing) return; }
     check_prompt();
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused()) prompt_go(0);
@@ -3371,7 +3414,7 @@ static void draw_osd(void) {
         x -= 16; } }
     if (pr->k == 3) { float top = PG.card ? PG.prY[0] : H - pb - ui_pill_height(1); marks_capsule(W - rm, top - 16); } /* the marks over the buttons (or the next-up card), right edges in line */
     gfx_offset_pop(); gfx_opacity_pop(); }
-  dly_draw(); pos_draw(); if (P.mode != 6) live_card_draw(); if (hub_player_mode()) hub_draw(); /* (the hub opened from Home is the page's: never drawn again over the picture) */ lglass_light(0);
+  dly_draw(); pos_draw(); castrow_draw(); if (P.mode != 6) live_card_draw(); if (hub_player_mode()) hub_draw(); /* (the hub opened from Home is the page's: never drawn again over the picture) */ lglass_light(0);
 }
 /* a credits button as the phone draws it: the one with the focus solid white with dark words, the other glass; the
    countdown's accent fills it from its left; OK presses it a little */
@@ -3866,6 +3909,7 @@ void player_ptr(int type, float x, float y) {
   if (type == 2) { if (P.barDown && onBar) { ptr_hv(1, x); double d = dur(); if (d > 0) { P.seekT = P.hvP * d; P.seekScrub = 1; commit_seek(); } } P.barDown = 0; return; } /* the bar seeks on release, where the pointer is then */
   int down = type == 1;
   if (P.mode == 7) { pstudio_ptr(x, y, down); return; } /* (the Player studio: its stops and choices) */
+  if (P.mode == 11) { cast_done(castrow_ptr(x, y, down)); return; }
   if (P.mode == 5 && P.styK) return; /* (the style card: the remote's keys) */
   if (P.mode == 5) { if (down && PZ.h > 0 && y >= PZ.y && y <= PZ.y + PZ.h) { if (x >= PZ.ux && x <= PZ.ux + PZ.uw) pos_change(y < PZ.y + PZ.h / 2 ? 1 : -1); else if (x >= PZ.ox && x <= PZ.ox + PZ.ow) pos_close(); } return; } /* the position card: its keys and Done */
   if (P.mode == 4) { /* the delay card: its buttons; elsewhere the picture stays as it is */

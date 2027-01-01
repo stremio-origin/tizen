@@ -8,6 +8,7 @@ typedef struct { char name[128], role[96], img[300]; int tid, kind; } Credit;   
 /* the people of an IMDb title (type "movie" / "series"): their count when known (*out stays valid until the next call
    for another title), -1 while they are being asked for, 0 when TMDB has none (or there is no key) */
 int  credits_get(const char *type, const char *imdbId, const Credit **out);
+int  credits_episode(const char *imdbId, int season, int episode, const Credit **out); /* the same for one episode of a series: its cast and its guests */
 unsigned credits_gen(void);        /* moves when an answer comes in */
 /* a TMDB person's IMDb id, asked for (cb on the main thread with "" when unknown) */
 void credits_person_imdb(int tid, void (*cb)(const char *imdbId, void *ud), void *ud);

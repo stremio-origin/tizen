@@ -9,7 +9,7 @@
 #define MAXC 60
 #define KEEP 6
 #define DISK_AGE (3 * 86400)
-typedef struct { char id[24], type[12]; int state; /* 0 asking, 1 known */ Credit c[MAXC]; int n; unsigned use; } Title;
+typedef struct { char id[40], type[12]; int state; /* 0 asking, 1 known */ Credit c[MAXC]; int n; unsigned use; } Title;
 static Title titles[KEEP]; static unsigned useN, gen;
 unsigned credits_gen(void) { return gen; }
 
@@ -29,12 +29,13 @@ static void take(Title *t, const cJSON *j) {
   cJSON_ArrayForEach(x, js_arr(j, "cast")) { const char *role = js_str(x, "character", NULL);
     if (!role) { const cJSON *r = cJSON_GetArrayItem(js_arr(x, "roles"), 0); role = js_str(r, "character", ""); } /* (a series: the first part they play) */
     put(t, js_str(x, "name", ""), role, js_str(x, "profile_path", ""), (int)js_num(x, "id", 0), CRED_CAST); }
+  cJSON_ArrayForEach(x, js_arr(j, "guest_stars")) put(t, js_str(x, "name", ""), js_str(x, "character", ""), js_str(x, "profile_path", ""), (int)js_num(x, "id", 0), CRED_CAST); /* (an episode's) */
 }
 static void done(Title *t, const unsigned char *body, size_t len, int ok) {
   t->state = 1; if (ok && body) { char k[64]; snprintf(k, sizeof k, "cred1:%s", t->id); cache_write(k, body, len); }
   gen++; fprintf(stderr, "[credits] %d people\n", t->n);
 }
-typedef struct { int i; char id[24]; } Req; /* a request's title, found again by its id (the slot may have gone to another) */
+typedef struct { int i; char id[40]; } Req; /* a request's title, found again by its id (the slot may have gone to another) */
 static Title *req_title(Req *q) { Title *t = &titles[q->i]; return strcmp(t->id, q->id) || t->state ? NULL : t; }
 static Req *req_new(Title *t) { Req *q = malloc(sizeof *q); if (q) { q->i = (int)(t - titles); snprintf(q->id, sizeof q->id, "%s", t->id); } return q; }
 static void on_credits(int st, const unsigned char *b, size_t n, void *ud) {
@@ -46,7 +47,7 @@ static void on_find(int st, const unsigned char *b, size_t n, void *ud) {
   const cJSON *r = cJSON_GetArrayItem(js_arr(j, series ? "tv_results" : "movie_results"), 0); if (!r) r = cJSON_GetArrayItem(js_arr(j, series ? "movie_results" : "tv_results"), 0);
   int tid = (int)js_num(r, "id", 0); net_json_free(j);
   if (!tid) { free(q); done(t, NULL, 0, 0); return; }
-  char p[96]; snprintf(p, sizeof p, series ? "/tv/%d/aggregate_credits" : "/movie/%d/credits", tid);
+  char p[96]; int se = 0, ep = 0; const char *co = strchr(t->id, ':'); if (co && sscanf(co, ":%d:%d", &se, &ep) == 2) snprintf(p, sizeof p, "/tv/%d/season/%d/episode/%d/credits", tid, se, ep); else snprintf(p, sizeof p, series ? "/tv/%d/aggregate_credits" : "/movie/%d/credits", tid);
   if (!tmdb_request(p, on_credits, q)) { free(q); done(t, NULL, 0, 0); }
 }
 int credits_get(const char *type, const char *imdbId, const Credit **out) {
@@ -55,10 +56,11 @@ int credits_get(const char *type, const char *imdbId, const Credit **out) {
   t = slot(); memset(t, 0, sizeof *t); snprintf(t->id, sizeof t->id, "%s", imdbId); snprintf(t->type, sizeof t->type, "%s", type && !strcmp(type, "series") ? "series" : "movie"); t->use = ++useN;
   char k[64]; snprintf(k, sizeof k, "cred1:%s", imdbId); size_t len = 0; unsigned char *d = cache_read(k, DISK_AGE, &len);
   if (d) { cJSON *j = cJSON_ParseWithLength((const char *)d, len); free(d); if (j) { take(t, j); cJSON_Delete(j); t->state = 1; *out = t->c; return t->n; } }
-  char p[96]; snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", imdbId);
+  char p[96]; snprintf(p, sizeof p, "/find/%.*s?external_source=imdb_id", (int)strcspn(imdbId, ":"), imdbId);
   Req *q = req_new(t); if (!q || !tmdb_request(p, on_find, q)) { free(q); t->state = 1; return 0; }
   return -1;
 }
+int credits_episode(const char *imdbId, int season, int episode, const Credit **out) { char id[40]; *out = NULL; if (!imdbId || strchr(imdbId, ':') || snprintf(id, sizeof id, "%s:%d:%d", imdbId, season, episode) >= (int)sizeof id) return 0; return credits_get("series", id, out); }
 typedef struct { void (*cb)(const char *, void *); void *ud; } Ask;
 static void on_ext(int st, const unsigned char *b, size_t n, void *ud) {
   (void)n; Ask *a = ud; cJSON *j = st == 200 ? net_json(b) : NULL; a->cb(js_str(j, "imdb_id", ""), a->ud); net_json_free(j); free(a); }

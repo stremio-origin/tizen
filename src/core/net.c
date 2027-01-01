@@ -457,7 +457,7 @@ int net_pipe_sync_ct(const char *url, const char *headers, int head, NetHdrSink 
 }
 
 /* ---- ranged reads ---------------------------------------------------------------------------- */
-struct NetRange { CURL *c; char *orig, *eff; int noDirect; }; /* eff: where orig led (its redirects followed once), asked directly after */
+struct NetRange { CURL *c; char *orig, *eff; int noDirect; int (*stop)(void *); void *stopUd; }; /* eff: where orig led (its redirects followed once), asked directly after */
 typedef struct { unsigned char *buf; long len, got, extra; int status, isRange; long long reqStart, crStart, total; int norange; } RangeCtx;
 static size_t range_hdr(char *p, size_t s, size_t n, void *ud) {
   RangeCtx *r = ud; size_t l = s * n; char line[512]; size_t k = l < sizeof line - 1 ? l : sizeof line - 1; memcpy(line, p, k); line[k] = 0;
@@ -480,6 +480,8 @@ static size_t range_data(char *p, size_t s, size_t n, void *ud) {
 }
 NetRange *net_range_new(void) { if (!f_easy_init && !resolve()) return NULL; NetRange *r = calloc(1, sizeof *r); r->c = f_easy_init(); if (!r->c) { free(r); return NULL; } return r; }
 void net_range_free(NetRange *r) { if (!r) return; if (r->c) f_easy_cleanup(r->c); free(r->orig); free(r->eff); free(r); }
+void net_range_stoppable(NetRange *r, int (*stop)(void *), void *ud) { if (r) { r->stop = stop; r->stopUd = ud; } }
+static int range_poll(void *ud, curl_off_t a, curl_off_t b, curl_off_t c, curl_off_t d) { NetRange *h = ud; (void)a; (void)b; (void)c; (void)d; return h->stop && h->stop(h->stopUd); }
 static int range_once(NetRange *h, const char *url, long long start, long len, unsigned char **out, long *got, long long *total, int *httpStatus, int timeoutMs) {
   *out = NULL; *got = 0; if (total) *total = -1; if (httpStatus) *httpStatus = 0;
   if (!h || len <= 0) return NR_NET;
@@ -494,7 +496,9 @@ static int range_once(NetRange *h, const char *url, long long start, long len, u
   f_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 8000L); f_easy_setopt(c, CURLOPT_TIMEOUT_MS, (long)timeoutMs);
   f_easy_setopt(c, CURLOPT_USERAGENT, "Mozilla/5.0 (Web0S; Linux) StremioOrigin"); f_easy_setopt(c, CURLOPT_TCP_KEEPALIVE, 1L);
   if (caPath[0]) f_easy_setopt(c, CURLOPT_CAINFO, caPath);
-  CURLcode rc = f_easy_perform(c); if (pin) { f_easy_setopt(c, CURLOPT_RESOLVE, (struct curl_slist *)NULL); f_slist_free_all(pin); } /* (a kept-alive handle: no list left behind it) */ log_fail(rc, url);
+  if (h->stop) { f_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, range_poll); f_easy_setopt(c, CURLOPT_XFERINFODATA, h); f_easy_setopt(c, CURLOPT_NOPROGRESS, 0L); }
+  CURLcode rc = f_easy_perform(c); if (pin) { f_easy_setopt(c, CURLOPT_RESOLVE, (struct curl_slist *)NULL); f_slist_free_all(pin); } /* (a kept-alive handle: no list left behind it) */
+  if (rc == CURLE_ABORTED_BY_CALLBACK) { free(r.buf); return NR_STOP; } /* (let go by who asked) */ log_fail(rc, url);
   if (httpStatus) *httpStatus = r.status;
   if (total) *total = r.total;
   if (r.norange) { free(r.buf); return NR_NORANGE; }

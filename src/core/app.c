@@ -888,6 +888,7 @@ void app_go(Scr s, const void *params, int noStack) {
   text_gc();
   topnav_paint();
 }
+void app_person_pages(int kids) { if (!kids) return; nback = 0; if (SCR == SCR_DETAIL || SCR == SCR_SIM) { topNav.idx = NAV_HOME; app_go(SCR_HOME, NULL, 1); } }
 void app_back(void) {
   if (topNav.want >= 0) { topnav_flush(1); Scr cur = (SCR == SCR_DETAIL || SCR == SCR_SIM) ? SCR_HOME : SCR; for (int j = 0; j < 5; j++) if (chipScr(j) == cur) topNav.idx = j; topnav_paint(); return; } /* Back while the pill travels: it returns */
   if (app_overlay) { app_overlay->key(K_BACK); return; }

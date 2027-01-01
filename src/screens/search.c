@@ -5,6 +5,8 @@
 #include <SDL2/SDL.h>
 #include "screens/search.h"
 #include "core/keys.h"
+#include "core/kids.h"
+#include "core/profiles.h"
 #include "core/i18n.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -75,7 +77,8 @@ static void link_label(char *out, size_t cap) { const char *u = S.link; out[0] =
   out[o] = 0; if (!out[0]) snprintf(out, cap, "%s", T("Link")); }
 static int linkPhone; /* the link came from the phone page (else typed or pasted here) */
 static void play_link(void) {
-  if (!S.link[0]) return; Stream st; memset(&st, 0, sizeof st); char nm[200]; link_label(nm, sizeof nm);
+  if (!S.link[0]) return; if (kids_on()) { toast(T("Not on a Kids profile"), 2600, NULL); linkPhone = 0; return; } /* (a link is anything: no genres, no age) */
+  Stream st; memset(&st, 0, sizeof st); char nm[200]; link_label(nm, sizeof nm);
   if (!strncasecmp(S.link, "magnet:", 7)) { if (!sb_magnet_url(S.link, st.url, sizeof st.url)) { toast(T("This magnet link names no torrent"), 2600, NULL); return; } st.p2p = 1; }
   else snprintf(st.url, sizeof st.url, "%s", S.link);
   snprintf(st.name, sizeof st.name, "%s", nm); snprintf(st.title, sizeof st.title, "%s", nm);
@@ -154,16 +157,35 @@ static void on_coll(int status, const unsigned char *body, size_t len, void *ud)
   cJSON *j = status == 200 && body ? cJSON_ParseWithLength((const char *)body, len) : NULL; const cJSON *r; int n = 0; Item *it = calloc(2, sizeof(Item));
   if (it) cJSON_ArrayForEach(r, js_arr(j, "results")) { if (n >= 2) break; const char *nm = js_str(r, "name", ""), *pp = js_str(r, "poster_path", ""); int id = (int)js_num(r, "id", 0);
     if (!id || !*nm || !*pp || !words_in(S.q, nm)) continue; Item *x = &it[n++]; snprintf(x->type, sizeof x->type, "collection"); snprintf(x->id, sizeof x->id, "coll:t%d", id); snprintf(x->name, sizeof x->name, "%s", nm); snprintf(x->poster, sizeof x->poster, "https://image.tmdb.org/t/p/w342%s", pp); }
-  cJSON_Delete(j); S.coll.items = it; S.coll.n = n; if (n) fprintf(stderr, "[search] %d collection(s) for the query\n", n); /* (never the words typed: the log may be shared) */ merge(); }
+  cJSON_Delete(j); if (kids_on()) n = 0; /* (a Kids profile: TMDB's collections carry no genres here) */ S.coll.items = it; S.coll.n = n; if (n) fprintf(stderr, "[search] %d collection(s) for the query\n", n); /* (never the words typed: the log may be shared) */ merge(); }
 static void on_sug(ItemList *l, char names[6][128], int nn, void *ud) {
   if ((unsigned)(uintptr_t)ud != S.tok) { if (l) itemlist_free(l); return; }
-  itemlist_clear(&S.top); S.topFail = !l || l->total < 0; if (l) { S.top = *l; free(l); }
+  itemlist_clear(&S.top); S.topFail = !l || l->total < 0; if (l) { kids_filter_list(l); S.top = *l; free(l); } /* (a Kids profile: IMDb's suggestions carry no genres, none kept) */
+  if (kids_on()) nn = 0; /* (nor their names) */
   S.nsug = 0; for (int i = 0; i < nn && S.nsug < 6; i++) { int dup = 0; for (int k = 0; k < S.nsug; k++) if (!strcasecmp(S.sug[k], names[i])) dup = 1; if (!dup && names[i][0]) snprintf(S.sug[S.nsug++], 128, "%s", names[i]); }
   S.topDone = 1; if (!S.firstAt) S.firstAt = app_now(); merge();
 }
+/* a Kids profile: only titles for children. Cinemeta's search sends no genres, so those titles' pages are asked (KID_ASK at
+   most for each catalog) and the ones for children come in as they answer, in the catalog's own order */
+#define KID_ASK 16
+static ItemList kidAll[NCAT]; static int kidLeft[NCAT]; static uint32_t kidWait[NCAT]; static double kidAt;
+static void kid_done(int c) {
+  ItemList *a = &kidAll[c]; Item *o = calloc((size_t)a->n + 1, sizeof(Item)); if (!o) return; int k = 0; for (int i = 0; i < a->n; i++) if (a->items[i].kg == KG_KIDS) o[k++] = a->items[i];
+  itemlist_clear(&S.cat[c]); S.cat[c].items = o; S.cat[c].n = k; if (--kidLeft[c] <= 0) S.catDone[c] = 1; if (!S.firstAt) S.firstAt = app_now(); merge(); }
+static void on_kid(cJSON *m, void *ud) { uintptr_t t = (uintptr_t)ud; int i = (int)(t & 31), c = (int)(t >> 5 & 31);
+  if ((unsigned)(t >> 10) != (S.tok & 0x3fffff) || c >= S.ncat || i >= kidAll[c].n) return; int kg = kids_class_meta(m), was = kidAll[c].items[i].kg, asked = kidWait[c] >> i & 1; if (!asked && (kg == was || kg == KG_UNKNOWN)) return; /* (a kept copy first, then the addon's: said twice) */
+  kidAll[c].items[i].kg = kg; if (!asked) kidLeft[c]++; kidWait[c] &= ~(1u << i); kid_done(c); }
+/* a page that never answers: the others are all there is */
+static void kid_tick(void) { if (kidAt <= 0 || app_now() - kidAt < 8) return; kidAt = 0; int late = 0; for (int c = 0; c < S.ncat; c++) if (kidWait[c]) { kidWait[c] = 0; S.catDone[c] = 1; late = 1; } if (late) merge(); }
+static void kid_take(int c, ItemList *l) {
+  itemlist_clear(&kidAll[c]); S.catFail[c] = l->total < 0; kidAll[c] = *l; free(l); int ask[KID_ASK], n = 0; unsigned tok = S.tok;
+  for (int i = 0; i < kidAll[c].n && i < 32 && n < KID_ASK; i++) if (kidAll[c].items[i].kg == KG_UNKNOWN) ask[n++] = i;
+  kidWait[c] = 0; for (int q = 0; q < n; q++) kidWait[c] |= 1u << ask[q]; kidAt = n ? app_now() : kidAt;
+  kidLeft[c] = n + 1; for (int q = 0; q < n && tok == S.tok; q++) { const Item *it = &kidAll[c].items[ask[q]]; sb_meta(it->type, it->id, on_kid, (void *)(uintptr_t)(((uintptr_t)(tok & 0x3fffff) << 10) | ((uintptr_t)c << 5) | (uintptr_t)ask[q])); }
+  if (tok == S.tok) kid_done(c); }
 /* a catalog's answer: the query's token above, the catalog's place in the low 5 bits */
 static void on_cat(ItemList *l, int cached, void *ud) { (void)cached; uintptr_t t = (uintptr_t)ud; int c = (int)(t & 31);
-  if ((unsigned)(t >> 5) != (S.tok & 0x7ffffff) || c >= S.ncat) { itemlist_free(l); return; } itemlist_clear(&S.cat[c]); S.catFail[c] = l->total < 0; if (!S.catFail[c]) { int k = 0; for (int i = 0; i < l->n; i++) if (!notice_item(&l->items[i])) k++; else fprintf(stderr, "[search] catalog %d sent a notice, left out: %s (%s)\n", c, l->items[i].name, l->items[i].id); S.catFail[c] = l->n > 0 && !k; } /* only notices: failed too */
+  if ((unsigned)(t >> 5) != (S.tok & 0x7ffffff) || c >= S.ncat) { itemlist_free(l); return; } if (kids_on()) { kid_take(c, l); return; } itemlist_clear(&S.cat[c]); S.catFail[c] = l->total < 0; if (!S.catFail[c]) { int k = 0; for (int i = 0; i < l->n; i++) if (!notice_item(&l->items[i])) k++; else fprintf(stderr, "[search] catalog %d sent a notice, left out: %s (%s)\n", c, l->items[i].name, l->items[i].id); S.catFail[c] = l->n > 0 && !k; } /* only notices: failed too */
   S.cat[c] = *l; free(l); S.catDone[c] = 1; if (!S.firstAt) S.firstAt = app_now(); merge(); }
 static void urlenc(const char *s, char *out, size_t cap) { size_t o = 0; for (; *s && o + 4 < cap; s++) { unsigned char c = *s; if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') out[o++] = c; else o += snprintf(out + o, cap - o, "%%%02X", c); } out[o] = 0; }
 static void live(void) {
@@ -185,7 +207,7 @@ static void cat_go(void) {
   static CatalogDef defs[NCAT]; int n = sb_search_defs(p, defs, NCAT); /* (static: each holds its addon's whole address) */
   if (!n) { char enc[200]; urlenc(p, enc, sizeof enc); const char *ty[2] = { "movie", "series" }; /* no installed catalog searches: Cinemeta's */
     for (int i = 0; i < 2; i++) { memset(&defs[n], 0, sizeof defs[n]); snprintf(defs[n].type, sizeof defs[n].type, "%s", ty[i]); snprintf(defs[n].url, sizeof defs[n].url, CINEMETA "/catalog/%s/top/search=%s.json", ty[i], enc); n++; } }
-  for (int c = 0; c < S.ncat; c++) itemlist_clear(&S.cat[c]); S.ncat = n; for (int c = 0; c < n; c++) S.catDone[c] = S.catFail[c] = 0;
+  for (int c = 0; c < S.ncat; c++) itemlist_clear(&S.cat[c]); S.ncat = n; for (int c = 0; c < n; c++) { S.catDone[c] = S.catFail[c] = 0; kidWait[c] = 0; }
   fprintf(stderr, "[search] a query of %d character(s) in %d catalog(s)\n", (int)strlen(p), n); /* (never the words typed: the log may be shared) */
   for (int c = 0; c < n; c++) sb_catalog_url(defs[c].url, defs[c].type, 20, on_cat, (void *)(uintptr_t)(((uintptr_t)(S.tok & 0x7ffffff) << 5) | (uintptr_t)c));
 }
@@ -200,8 +222,11 @@ static void phone_tick(void) {
   if (!S.seqKnown) { S.seqKnown = 1; S.seq = sq; return; } /* what was typed before this visit stays out */
   if (sq > S.seq) { S.seq = sq; S.phone = 1; app_glow_kick(); if (is_link(t)) { link_set(t); return; } S.link[0] = 0; snprintf(S.q, sizeof S.q, "%.40s", t); S.livePending = 0; live(); }
 }
-static void enter(const void *p) { (void)p; S.zone = (S.zone == 2 && S.items.n) ? 2 : 0; timer_start(&S.in, 0.42f); results_draw_state(); S.typedAt = app_now() - 0.8; phone_ask(); }
+static void another_person(void);
+static void enter(const void *p) { (void)p; { static int hooked; if (!hooked) { hooked = 1; profiles_on_switch(another_person); } } S.zone = (S.zone == 2 && S.items.n) ? 2 : 0; timer_start(&S.in, 0.42f); results_draw_state(); S.typedAt = app_now() - 0.8; phone_ask(); }
 static void kbd_stop(void);
+/* another person in use: nothing of what the one before typed or found (on a Kids profile it could be opened) */
+static void another_person(void) { S.q[0] = S.link[0] = 0; S.livePending = S.catPending = 0; kidAt = 0; live(); S.ngh = 0; S.zone = 0; S.ri = S.si = 0; S.drawn = 0; }
 static void leave(void) { kbd_stop(); } /* Search keeps its query and results for when you come back (the system keyboard put away) */
 static int is_lnk(const Item *it) { return !strcmp(it->type, "link"); }
 static const Item *focused(void) { return S.zone == 2 && S.ri < S.items.n && !is_coll(&S.items.items[S.ri]) && !is_lnk(&S.items.items[S.ri]) ? &S.items.items[S.ri] : NULL; } /* (a collection: no title menu) */
@@ -277,6 +302,7 @@ static void tick(float dt) {
   timer_tick(&S.in, dt); nudge_tick(&S.nudge, dt); tween_tick(&S.kfx, dt); tween_tick(&S.caretX, dt); tween_tick(&S.kfy, dt); tween_tick(&S.kfw, dt); tween_tick(&S.sugX, dt); ring_tick(&S.ring, dt); tween_tick(&S.gridY, dt);
   if (S.livePending && app_now() >= S.liveAt) { S.livePending = 0; live(); }
   if (S.catPending && app_now() >= S.catAt) { S.catPending = 0; cat_go(); }
+  kid_tick();
   if (S.staged && S.topDone && S.firstAt > 0 && app_now() - S.firstAt >= 0.9) merge(); /* (a slow catalog never holds the rest back) */
   { int k = 0; for (int i = 0; i < S.ngh; i++) if (app_now() - S.gh[i].goneAt < 0.2) S.gh[k++] = S.gh[i]; S.ngh = k; }
   phone_tick();

@@ -39,7 +39,7 @@ int  taste_next_mark(int m);                                      /* the title p
 const char *taste_mark_icon(int m);                               /* "tm_love", "tm_like", "tm_no", "tm_none" */
 const char *taste_mark_name(int m);                               /* in the app's language ("Love"); none: "Rate" */
 int  taste_hidden(const char *id);                                /* marked Not for me: out of every row and grid */
-int  taste_hide_list(ItemList *l);                                /* those taken out of a list (kept in order); how many */
+int  taste_hide_list(ItemList *l);                                /* those taken out of a list (kept in order), and on a Kids profile what is not for children (core/kids.h); how many */
 unsigned taste_version(void);                                     /* bumps when the marks, the picks or the moment change */
 
 /* the quiet signals */

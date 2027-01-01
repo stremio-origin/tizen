@@ -187,7 +187,8 @@ int sb_home_defs(CatalogDef *out, int max) {
    types stay in All channels. A catalog is offered when it can be asked as it is (a required property: its first option,
    as the official app does) and never when it needs a search or a list of ids */
 static int disc_cat_ok(const cJSON *cat, char *ex, size_t cap) { const char *t = js_str(cat, "type", NULL), *id = js_str(cat, "id", NULL);
-  return t && id && *t && *id && strcmp(t, "tv") && strcmp(t, "channel") && addon_cat_default_extra(cat, ex, cap) == 0; }
+  return t && id && *t && *id && strcmp(t, "tv") && strcmp(t, "channel") && strcmp(t, "collection") && addon_cat_default_extra(cat, ex, cap) == 0; } /* (a collection lists folders, not titles: core/folders.h) */
+int sb_disc_cat_ok(const cJSON *cat) { char ex[200]; return disc_cat_ok(cat, ex, sizeof ex); }
 int sb_disc_types(char (*out)[16], int max) {
   int n = 0; cJSON *a = sb_addons(); const cJSON *ad; static const char *const first[] = { "movie", "series" };
   for (int f = 0; f < 3; f++) { if (a) cJSON_ArrayForEach(ad, a) { if (!sb_addon_on(ad)) continue; const cJSON *cats = js_arr(js_obj(ad, "manifest"), "catalogs"), *cat;
@@ -230,6 +231,14 @@ void sb_disc_with_genre(CatalogDef *d, const char *genre) {
       if (dflt[0] && !strstr(dflt, "genre=")) { size_t l = strlen(ex); snprintf(ex + l, sizeof ex - l, "&%s", dflt); } } }
   else if (genre && *genre) addon_extra_add(ex, sizeof ex, "genre", genre);
   copy_str(d->extra, sizeof d->extra, ex); def_url(d);
+}
+/* one installed catalog by its places in the lists (a folder's: core/folders.h), with a genre or as it is */
+int sb_disc_def_at(int ai, int ci, const char *genre, CatalogDef *d) {
+  cJSON *a = sb_addons(); const cJSON *ad = a ? cJSON_GetArrayItem(a, ai) : NULL, *cat = ad ? cJSON_GetArrayItem(js_arr(js_obj(ad, "manifest"), "catalogs"), ci) : NULL; char ex[200];
+  if (!cat || !sb_addon_on(ad) || addon_cat_default_extra(cat, ex, sizeof ex) < 0) return 0;
+  char base[SB_ADDON_BASE], aq[SB_ADDON_Q], key[48], path[SB_ADDON_REQ], te[96], ie[300]; const char *t = js_str(cat, "type", ""), *cid = js_str(cat, "id", ""), *nm = js_str(cat, "name", "");
+  addon_base(ad, base, sizeof base); addon_query(ad, aq, sizeof aq); snprintf(key, sizeof key, "dc%d_%d", ai, ci); addon_urlenc(t, te, sizeof te); addon_urlenc(cid, ie, sizeof ie); snprintf(path, sizeof path, "%s/catalog/%s/%s", base, te, ie);
+  def_set(d, *nm ? nm : cid, t, path, ex, addon_cat_extra(cat, "skip", NULL, NULL, NULL), key); def_q(d, aq); if (genre && *genre) sb_disc_with_genre(d, genre); return 1;
 }
 /* Discover: Cinemeta's trending and top rated, its genres (the ones its manifest offers), then every installed catalog */
 int sb_disc_defs(CatalogDef *out, int max) {

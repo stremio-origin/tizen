@@ -26,7 +26,13 @@ enum { TMDB_OFF = 0, TMDB_PENDING, TMDB_READY, TMDB_NONE };
 #define TMDB_WAIT_PAGE 1.5f   /* a title page */
 
 void tmdb_init(void);                 /* after store_init and i18n_init; otherwise done on first use */
-int  tmdb_has_key(void);
+int  tmdb_has_key(void);              /* a key the profile in use may use */
+int  tmdb_has_own(void);              /* one was added on this device, whoever may use it */
+/* Settings > Keys: the key for every profile (the default), or only for some; without it a profile is as with no key */
+int  tmdb_all(void);
+void tmdb_set_all(int on);
+int  tmdb_for(const char *profileId);
+void tmdb_set_for(const char *profileId, int on);
 const char *tmdb_orig_lang(const char *imdbId); /* the title's original language ("ja"; "tt123:1:2" takes the show's): "" unknown or no key, NULL while asked (asked once, kept in the store) */
 int  tmdb_call_any(const char *path, char *url, size_t ucap, char *hdr, size_t hcap); /* the same from any thread */
 int  tmdb_call(const char *path, char *url, size_t ucap, char *hdr, size_t hcap); /* (a path such as "/collection/10?language=fr"): its URL and header; 0 with no key */

@@ -103,7 +103,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 12
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[6], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[6], lookS[10], langS[44], langOpt, keyS[5 + PROF_MAX], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -156,7 +156,7 @@ static int addon_opts(void) {
 }
 /* the user's own keys, added from the phone: TMDB (titles and descriptions in the app's language, its reviews) and
    Trakt (ratings, their spread, people's comments); Language points here */
-static int tmdbOn, traktOn;
+static int tmdbOn, tmdbOwn, traktOn; /* (tmdbOn: the profile in use has the key; tmdbOwn: one is here, for whoever may use it) */
 /* Language's page is the list itself: every language a row in its own words (Auto with the TV's), the one in use
    ticked, OK on one switches to it (the app redrawn in it, in the same place); Titles and descriptions last when the
    build has no TMDB key of its own */
@@ -165,13 +165,15 @@ static int lang_opts(void) {
   for (int i = 0; i < langOpt.nopts && n < 42; i++) { Setting *s = &langS[n++]; char k[24], lb[96]; snprintf(k, sizeof k, "__lang:%s", langOpt.opts[i].v);
     if (!strcmp(langOpt.opts[i].v, "auto")) snprintf(lb, sizeof lb, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))); else snprintf(lb, sizeof lb, "%s", langOpt.opts[i].lb);
     set_act(s, k, lb, ""); s->raw = 1; }
-  if (!tmdb_builtin()) set_act(&langS[n++], "__keys", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB (under Keys)" : "Only in English. Add a TMDB key under Keys");
+  if (!tmdb_builtin()) set_act(&langS[n++], "__keys", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB (under Keys)" : tmdb_has_own() ? "Not for this profile. Choose who under Keys" : "Only in English. Add a TMDB key under Keys");
   return n;
 }
 static int keys_opts(void) {
-  int n = 0; tmdbOn = tmdb_has_key(); traktOn = trakt_has_key();
-  if (!tmdb_builtin()) set_act(&keyS[n++], "__tmdb", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB. OK to change the key" : "Only in English. OK to add a TMDB key from your phone");
-  if (tmdbOn && !tmdb_builtin()) set_act(&keyS[n++], "__tmdbOff", "Remove the TMDB key", "Titles and descriptions go back to English");
+  int n = 0; tmdbOwn = tmdb_has_own(); traktOn = trakt_has_key();
+  if (!tmdb_builtin()) set_act(&keyS[n++], "__tmdb", "Titles and descriptions", tmdbOwn ? "In the app\xe2\x80\x99s language, from TMDB. OK to change the key" : "Only in English. OK to add a TMDB key from your phone");
+  if (tmdbOwn && !tmdb_builtin()) { set_act(&keyS[n++], "__tmdbOff", "Remove the TMDB key", "Titles and descriptions go back to English");
+    if (profiles_on() && (profiles_count() > 1 || !tmdb_all())) { set_s(&keyS[n++], "__tmdbAll", "Every profile uses the TMDB key", "Off: choose who. For the others it is as if there were no key", OO, 2, "true");
+      if (!tmdb_all()) for (int i = 0; i < profiles_count() && i < PROF_MAX; i++) { const Profile *p = profiles_at(i); char k[40]; snprintf(k, sizeof k, "__tmdbFor:%s", p->id); set_s(&keyS[n], k, p->name[0] ? p->name : "\xe2\x80\xa2", "", OO, 2, "true"); keyS[n].raw = 1; keyS[n++].sub = 1; } } }
   if (!trakt_builtin()) set_act(&keyS[n++], "__trakt", "Ratings and reviews", traktOn ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id" : "OK to add a Trakt client id from your phone");
   if (traktOn && !trakt_builtin()) set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
   return n;
@@ -205,7 +207,7 @@ static void trakt_code_ready(int ok, void *ud) {
   qrcard_show(&o);
 }
 static void relang(void) { for (int i = 0; i < ncat; i++) if (cats[i].opts == langS) { cats[i].n = lang_opts(); if (S.cat == i && S.idx >= cats[i].n) S.idx = cats[i].n - 1; } for (int i = 0; i < ncat; i++) if (cats[i].opts == keyS) { cats[i].n = keys_opts(); if (S.cat == i && S.idx >= cats[i].n) S.idx = cats[i].n - 1; } S.dirty = 1; }
-static void on_tmdb_card(int on, void *ud) { (void)ud; if (on == tmdbOn) return; relang(); if (on) toast(T("Titles and descriptions in your language"), 2000, NULL); }
+static void on_tmdb_card(int on, void *ud) { (void)ud; if (on == tmdbOwn) return; relang(); if (on && tmdb_has_key()) toast(T("Titles and descriptions in your language"), 2000, NULL); }
 static void on_trakt_card(int on, void *ud) { (void)ud; if (on == traktOn) return; relang(); if (on) toast(T("Ratings and comments now come from Trakt too"), 2000, NULL); }
 /* About: the update rows (as the update stands now) and Share logs */
 static void discord_card(void);
@@ -338,7 +340,7 @@ static void build(void) {
   play_layout(); S.dirty = 1;
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
-static const char *cur_val(const Setting *o) { if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false"; return store_get(o->k, o->d); }
+static const char *cur_val(const Setting *o) { if (!strcmp(o->k, "__tmdbAll")) return tmdb_all() ? "true" : "false"; if (!strncmp(o->k, "__tmdbFor:", 10)) return tmdb_for(o->k + 10) ? "true" : "false"; if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false"; return store_get(o->k, o->d); }
 static int is_switch(const Setting *o) { return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false"); }
 static int font_wt(const Setting *o, const char *v, int w) { if (!strcmp(o->k, "subsFont")) return text_sub_weight(w, atoi(v), 0); if (!strcmp(o->k, "subsFontAr")) return text_sub_weight(w, 0, atoi(v)); return w; } /* a font's own name drawn in it */
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
@@ -408,6 +410,8 @@ static void ab_tick(void) {
   if (strcmp(playBase[4].ds, d)) { snprintf(playBase[4].ds, sizeof playBase[4].ds, "%s", d); playBase[4].raw = 0; play_layout(); S.dirty = 1; }
 }
 static void set_val(Setting *o, const char *v, int dir) {
+  if (!strncmp(o->k, "__tmdb", 6)) { int on = !strcmp(v, "true"), all = !strcmp(o->k, "__tmdbAll"); if (on == (all ? tmdb_all() : tmdb_for(o->k + 10))) return; /* (this device's own choice: the key is here alone) */
+    if (all) tmdb_set_all(on); else tmdb_set_for(o->k + 10, on); sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f); relang(); return; }
   if (!strcmp(o->k, "__profAsk")) { int on = !strcmp(v, "true"); if (on != profiles_ask_at_start()) { profiles_set_ask_at_start(on); sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f); } return; } /* (kept in the account's list of profiles, not a setting) */
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) { sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, is_switch(o) ? 0.45f : 0.3f); } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "autoBest") && !strcmp(v, "true") && !best_on()) { if (!best_speed_busy()) { best_caps_probe(NULL, NULL); best_speed_run(on_speed, NULL); } return; }
@@ -619,7 +623,7 @@ static void tick(float dt) {
     if (S.zone == 2 && S.cat < ncat && S.idx < cats[S.cat].n && cats[S.cat].opts) want = fminf(COLH, (PKY - WY) + cats[S.cat].opts[S.idx].nopts * 72.0f - 4 + 30); /* (choices open over it: the panel as tall as they are) */ /* (every page: the panel as tall as what it holds, the column's height at most: a longer page scrolls in it) */ tween_set(&pnH, want); (void)dt; } /* (at once: the panel is the page's size the moment it shows, never growing or shrinking in view) */
   { extern int welcome_covers(void); int g = ncat ? cats[S.shown].go : 0; if (!welcome_covers()) { if (g != 1) pstudio_demo_free(); if (g != 2) homeedit_demo_free(); } } /* (a big picture only while its page shows; the guide over Settings may be drawing them) */
   ab_tick();
-  { static unsigned ph; static char pa[12]; if (profiles_list_hash() != ph || strcmp(pa, profiles_active())) { ph = profiles_list_hash(); snprintf(pa, sizeof pa, "%s", profiles_active()); set_count(profS, prof_opts()); S.dirty = 1; } } /* a profile made, renamed or gone */
+  { static unsigned ph; static char pa[12]; if (profiles_list_hash() != ph || strcmp(pa, profiles_active())) { ph = profiles_list_hash(); snprintf(pa, sizeof pa, "%s", profiles_active()); set_count(profS, prof_opts()); relang(); } } /* a profile made, renamed or gone */
   if (usb_serial() != usbSeen) { usb_row(); play_layout(); S.dirty = 1; } /* a drive came or went, or its switch moved */
   if (update_serial() != aboutSeen) { for (int i = 0; i < ncat; i++) if (cats[i].opts == supS) { cats[i].n = about_opts(); if (S.cat == i && S.idx >= cats[i].n) S.idx = cats[i].n - 1; } S.dirty = 1; } /* the update moved on: its rows follow */
   { int fr = (S.zone == 1 || S.zone == 2) && S.cat == S.shown && S.idx < cats[S.shown].n && S.idx < MAXROWS && pv_kind(&cats[S.shown].opts[S.idx]) ? S.idx : -1; if (fr != pvFocusRow) { pvFocusRow = fr; pvFocusAt = app_now(); if (fr >= 0) pvKindFocusAt[pv_kind(&cats[S.shown].opts[fr])] = pvFocusAt; } } /* (a preview row focused: its scene plays from here) */

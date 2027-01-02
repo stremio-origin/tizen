@@ -113,8 +113,8 @@ void qrcard_show(const QrCardOpts *o) {
 static struct { void (*cb)(int, void *); void *ud; unsigned gen; } tm;
 /* the TV notices the key by itself: one saved from the phone since the card opened (a key that was there
    already does not close the card before the new one is in) */
-static int tmdb_check(void *ud) { (void)ud; return tmdb_has_key() && tmdb_generation() != tm.gen; }
-static void tmdb_closed(void *ud) { (void)ud; void (*cb)(int, void *) = tm.cb; tm.cb = NULL; if (cb) cb(tmdb_has_key(), tm.ud); }
+static int tmdb_check(void *ud) { (void)ud; return tmdb_has_own() && tmdb_generation() != tm.gen; }
+static void tmdb_closed(void *ud) { (void)ud; void (*cb)(int, void *) = tm.cb; tm.cb = NULL; if (cb) cb(tmdb_has_own(), tm.ud); }
 void qrcard_show_tmdb(void (*onClose)(int hasKey, void *ud), void *ud) {
   tmdb_has_key(); /* the TMDB side ready to take the key from the phone */
   char url[600]; httpd_url("/tmdb", url, sizeof url);

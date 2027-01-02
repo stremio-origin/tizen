@@ -3,6 +3,7 @@
 #include "core/tmdb.h"
 #include "core/httpd.h"
 #include "core/store.h"
+#include "core/profiles.h"
 #include "core/i18n.h"
 #include "core/app.h"
 #include "core/json.h"
@@ -61,6 +62,7 @@ static Loc *loc_from_json(const cJSON *v) {
 
 /* ---- the key ------------------------------------------------------------------------------------- */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static char own[420]; static int barred; /* the key added on this device, and whether the profile in use goes without it (tmdb_for) */
 static char key[420], builtin[420], keyPath[1200], locDir[1200], apiBase[256];
 static char phoneKey[420]; static unsigned phoneKeyGen, seenKeyGen;  /* a key saved from the phone (server thread) */
 static int key_ok(const char *k) { size_t n = strlen(k); if (n < 20 || n > 400) return 0; for (const char *p = k; *p; p++) if (!isalnum((unsigned char)*p) && *p != '.' && *p != '_' && *p != '-') return 0; return 1; }
@@ -246,10 +248,22 @@ static void install(Job *j) {
   loc_free(e->v); e->v = j->v; e->state = S_READY; if (!j->v->pub.light) e->fullAsked = 0; /* a page's lookup still on its way keeps the page waiting */
 }
 static int inited;
+/* ---- who uses the key: every profile (as it always was), or the ones picked. Kept on this device, as the key is ---- */
+static int listed(const char *l, const char *id) { size_t n = strlen(id); for (const char *p = l; n && *p;) { const char *e = strchr(p, ','); size_t m = e ? (size_t)(e - p) : strlen(p); if (m == n && !strncmp(p, id, n)) return 1; p += m + (e != NULL); } return 0; }
+int tmdb_all(void) { return strcmp(store_root_get("tmdbAll", "true"), "false") != 0; }
+void tmdb_set_all(int on) { store_root_set("tmdbAll", on ? "true" : "false"); lastFrame = ~0u; }
+int tmdb_for(const char *id) { return tmdb_all() || !listed(store_root_get("tmdbNot", ""), id); } /* (who goes without is what is kept: a new profile has it) */
+void tmdb_set_for(const char *id, int on) { char b[400] = ""; const char *l = store_root_get("tmdbNot", ""); size_t o = 0;
+  for (const char *p = l; *p;) { const char *e = strchr(p, ','); size_t m = e ? (size_t)(e - p) : strlen(p); if (m && !(m == strlen(id) && !strncmp(p, id, m)) && o + m + 2 < sizeof b) o += (size_t)snprintf(b + o, sizeof b - o, "%s%.*s", o ? "," : "", (int)m, p); p += m + (e != NULL); }
+  if (!on && o + strlen(id) + 2 < sizeof b) snprintf(b + o, sizeof b - o, "%s%s", o ? "," : "", id);
+  store_root_set("tmdbNot", b); lastFrame = ~0u; }
+static int bar(void) { return profiles_on() && !tmdb_for(profiles_active()); }
+static void pick_key(void) { const char *k = own[0] && !barred ? own : builtin; if (!strcmp(k, key)) return; snprintf(key, sizeof key, "%s", k); resetReq = 1; } /* (the user's own first, else the app's) */
 static void drain(void) {
   if (!inited) tmdb_init(); /* on first use: nothing to start at launch */
   unsigned f = app_frame(); if (f == lastFrame) return; lastFrame = f;
-  pthread_mutex_lock(&mu); int kg = phoneKeyGen != seenKeyGen; if (kg) { seenKeyGen = phoneKeyGen; snprintf(key, sizeof key, "%s", phoneKey); } pthread_mutex_unlock(&mu);
+  pthread_mutex_lock(&mu); int kg = phoneKeyGen != seenKeyGen; if (kg) { seenKeyGen = phoneKeyGen; snprintf(own, sizeof own, "%s", phoneKey); } pthread_mutex_unlock(&mu);
+  barred = bar(); pick_key(); /* (another profile: with the key or without, from this frame) */
   if (kg || resetReq || strcmp(tabLang, i18n_lang())) { resetReq = 0; snprintf(tabLang, sizeof tabLang, "%s", i18n_lang()); reset(); }
   if (nent > MAX_ENT) evict();
   if (!haveDone) return;
@@ -280,17 +294,18 @@ void tmdb_init(void) {
   const char *b = getenv("SB_TMDB"); snprintf(apiBase, sizeof apiBase, "%s", b && *b ? b : "https://api.themoviedb.org/3"); /* SB_TMDB: tests only */
   for (int i = 0; i < SBK_TMDB_API_KEY_LEN && i + 1 < (int)sizeof builtin; i++) builtin[i] = (char)(SBK_TMDB_API_KEY[i] ^ SBK_TMDB_API_KEY_PAD[i % 32]);
   if (!key_ok(builtin)) builtin[0] = 0;
-  char *t = read_file(keyPath, NULL); if (t) { strip_ws(t, key, sizeof key); free(t); }
-  if (!key[0]) snprintf(key, sizeof key, "%s", builtin); /* a user's own key first, else the app's */
+  char *t = read_file(keyPath, NULL); if (t) { strip_ws(t, own, sizeof own); free(t); }
+  barred = bar(); pick_key(); resetReq = 0;
   snprintf(tabLang, sizeof tabLang, "%s", i18n_lang());
   httpd_set_key_handler(key_from_phone);
 }
 int tmdb_has_key(void) { drain(); return key[0] != 0; }
+int tmdb_has_own(void) { drain(); return own[0] != 0; }
 /* a call for another part of the app (collections): its URL and header with the key in use; 0 when there is none */
 /* the same from any thread (the pictures' workers): the key as it stands, nothing else touched */
 int tmdb_call_any(const char *path, char *url, size_t ucap, char *hdr, size_t hcap) { if (!key[0] || !apiBase[0]) return 0; call_url(path, key, url, ucap, hdr, hcap); return 1; }
 int tmdb_call(const char *path, char *url, size_t ucap, char *hdr, size_t hcap) { drain(); if (!key[0] || !apiBase[0]) return 0; call_url(path, key, url, ucap, hdr, hcap); return 1; }
-void tmdb_key_clear(void) { remove(keyPath); snprintf(key, sizeof key, "%s", builtin); resetReq = 1; }
+void tmdb_key_clear(void) { remove(keyPath); own[0] = 0; pick_key(); resetReq = 1; }
 int tmdb_builtin(void) { if (!inited) tmdb_init(); return builtin[0] != 0; }
 unsigned tmdb_generation(void) { drain(); return gen; }
 int tmdb_wanted(const char *id) { drain(); return key[0] && strcmp(i18n_lang(), "en") && is_imdb(id); }

@@ -55,6 +55,7 @@
 #include "ui/subfonts.h"
 #include "ui/asssubs.h"
 #include "screens/pstudio.h"
+#include "screens/still.h"
 
 /* ---- the stream's text, read for the info chips: resolution, HDR, audio ---- */
 static void lower(const char *s, char *out, size_t cap) { size_t i = 0; for (; s[i] && i + 1 < cap; i++) out[i] = (char)tolower((unsigned char)s[i]); out[i] = 0; }
@@ -1343,6 +1344,7 @@ static int btn_index(const char *id) { for (int i = 0; i < P.nbtn; i++) if (!str
 static void arm_hide(void) { P.hideAt = now_() + 5; }
 static void chips_in(void);
 static void show_osd(int keepFocus) {
+  if (P.mode >= 8) return; /* (a card has the keys: the controls would come up behind it and stay once it is gone) */
   if (P.mode == 0) { P.mode = 1; if (!keepFocus) { P.row = 0; P.bIdx = 0; } }
   { const char *e = getenv("SB_PLAY_BTN"); if (e && !keepFocus) { int b = btn_index(e); if (b >= 0) { P.row = 0; P.bIdx = b; } } } /* (development: SB_PLAY_BTN=spd: the controls come up on that button) */
   int was = P.osd; P.skm = 0; P.osd = 1; arm_hide();
@@ -1446,6 +1448,24 @@ static int in_seg(int has, double s, double e, double t, double tail) { return h
 static void paint_prompt(void) { if (P.prompt.k) P.shown = P.prompt; }
 static void go_next(void);
 static void next_auto(void);
+static void close_tray(void);
+/* the next episode about to start by itself (the countdown over, or this one at its end): after a few with nobody at the
+   remote it is asked first (screens/still.h). The episode starts all the same and the question comes over its first
+   picture, held (mode 8): whoever says Continue finds it there, with nothing left to look for or to load */
+static double stillDue; static char stillVid[SB_VID]; /* to be asked once the next one is on (since when; the one before it) */
+static double stillAt; /* asked at */
+static void still_show(void) {
+  char se[40] = ""; if (P.episode > 0) { if (P.season >= 0) snprintf(se, sizeof se, "S%d \xc2\xb7 E%d", P.season, P.episode); else snprintf(se, sizeof se, "E%d", P.episode); }
+  if (!P.ended && !paused()) video_pause(); save_progress(1); if (P.mode == 2) close_tray(); mo_to(&P.dlyA, 0, .2f, C_EASE, 0); mo_to(&P.posA, 0, .2f, C_EASE, 0); P.osd = 0; P.prompt.k = 0; P.prompt.autoN = 0; paint_prompt(); P.mode = 8; still_open(P.name, se, now_()); stillAt = now_(); }
+static void still_note(void) { stillDue = 0; if (P.next.has && still_ask(now_(), now_() - app_idle())) { stillDue = now_(); snprintf(stillVid, sizeof stillVid, "%s", P.vid); } }
+static void still_due(void) { if (!stillDue) return; double n = now_();
+  if (!P.open || P.closing || app_idle() < n - stillDue - 0.2 || n - stillDue > 300) { stillDue = 0; return; } /* (somebody there after all, or it never started) */
+  if (!P.live || P.ended || P.mode || !P.liveT0 || n - P.liveT0 < 0.4 || !strcmp(P.vid, stillVid) || video_state() != VID_PLAYING || video_settling() || video_time() < 0.1) return; /* (its place then is not 0: at 0 the series would leave Continue Watching) */
+  stillDue = 0; still_show(); }
+static void still_done(int r) { if (r == STILL_NONE) return; still_close(); P.mode = 0; if (r == STILL_GO) play_on(); else close_player(0, 0); }
+static void still_run(float dt) { still_due(); int r = still_tick(dt, now_()); if (P.mode != 8) { if (still_on()) still_close(); return; } /* (another film started from the phone) */
+  if (P.live && !P.ended && !paused() && app_idle() < now_() - stillAt - 0.5) { still_close(); P.mode = 0; return; } /* (played on from the phone) */
+  still_done(r); }
 static void dismiss_prompt(void) { if (P.prompt.k) P.dismissed[P.prompt.k] = 1; P.prompt.k = 0; if (P.mode == 3) P.mode = 0; paint_prompt(); }
 /* ---- at the credits, as the phone asks it (Netflix's way): the title's mark in a glass capsule over the credits'
    buttons, Not for me, Like, Love; only while the title has none. Up from the buttons reaches it, Left / Right along
@@ -2065,6 +2085,7 @@ void player_key(int k, int down) {
   if (!P.started || !P.live || P.failed) { if (k == K_BACK || k == K_EXIT) close_player(0, 0); return; } /* the art is up (resolving): only Back does anything */
   P.hvOn = 0;
   if (P.mode == 7) { if (k == K_STOP || k == K_EXIT) { pstudio_abort(); close_player(0, 0); } else pstudio_key(app_mirror_key(k)); return; } /* the Player studio over the film: every key is its own */
+  if (P.mode == 8) { still_done(still_key(app_mirror_key(k))); return; } /* "Are you still watching?" */
   if ((P.mode == 4 || P.mode == 5) && (k == K_PLAY || k == K_PAUSE || k == K_PLAYPAUSE)) { if (k == K_PLAYPAUSE || (k == K_PLAY) == paused()) toggle(); return; } /* the card stays: the controls don't come */
   if (k == K_PLAY) { if (paused()) play_on(); show_osd(1); return; }
   if (k == K_PAUSE) { if (!paused()) { video_pause(); save_progress(1); } show_osd(1); return; }
@@ -2742,7 +2763,7 @@ void player_away(int behind) {
   if (!P.open || P.closing) return;
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
 void player_tick(float dt) {
-  speed_tick(); taste_watch_tick(dt);
+  speed_tick(); taste_watch_tick(dt); still_run(dt); /* (never away from here while it closes: close_step, below, is what lets the film go, and the hub and the phone need this with no film too) */
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
   status_tick(); pw_tick(); ps_tick(); if (getenv("SB_PREV_LOG")) sp_dev_log(); { static double npAt; if (now_() - npAt > 1) { npAt = now_(); np_tick(); } }
@@ -2848,7 +2869,7 @@ void player_tick(float dt) {
     if (P.ssOn && !paused()) ss_exit();
     /* (the player has no screensaver of its own any more: the app's one comes over a paused film) */
     if (paused()) { if (!P.pzSince) P.pzSince = now_(); } else P.pzSince = 0; /* (how long it has been paused, any way) */
-    int pz = paused() && P.mode != 2 && P.mode != 7 && !P.pw.on; if (pz && !P.pausedShown) { if (!P.pausedAt) P.pausedAt = now_(); if (now_() - P.pausedAt > 0.35) { P.pausedShown = 1; show_osd(1); } }
+    int pz = paused() && P.mode != 2 && P.mode < 7 && !P.pw.on; if (pz && !P.pausedShown) { if (!P.pausedAt) P.pausedAt = now_(); if (now_() - P.pausedAt > 0.35) { P.pausedShown = 1; show_osd(1); } }
     else if (!pz) { P.pausedAt = 0; P.pausedShown = 0; }
     if (P.seekT >= 0 && now_() >= P.seekCommitAt) commit_seek();
     if (P.seekSnapAt) { static int stalled; double tn = now_(); /* (SB_SEEKSNAP: a committed seek's time to playing again, its picture there) */
@@ -2862,10 +2883,11 @@ void player_tick(float dt) {
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) save_progress(0);
     if (vs == VID_ENDED && !P.ended && live_reload("the stream ended")) vs = video_state();
     if (vs == VID_ENDED && !P.ended) { P.ended = 1; int wf = wrong_file(); if (!wf) scrobble_player_end(video_time(), dur(), 1); save_progress(1); mark_watched(); if (strcmp(store_get("bingeWatch", "true"), "false") && strcmp(store_get("enableNextVideo", "true"), "false") && P.next.has && !wf) P.endGoAt = now_() + 0.6; else close_player(0, 0); }
-    if (P.endGoAt && now_() >= P.endGoAt) { P.endGoAt = 0; go_next(); if (!P.open || P.closing) return; }
+    if (P.mode == 8) return; /* (asking: nothing starts, nothing else comes up) */
+    if (P.endGoAt && now_() >= P.endGoAt) { P.endGoAt = 0; still_note(); go_next(); if (!P.open || P.closing) return; }
     check_prompt();
     if (P.prompt.autoN && (P.prompt.k == 1 || P.prompt.k == 2) && now_() - P.prompt.t0 >= P.prompt.adur && !paused()) prompt_go(0);
-    else if (P.prompt.autoN && P.prompt.k == 3 && now_() - P.prompt.t0 >= 10) { P.prompt.autoN = 0; next_auto(); }
+    else if (P.prompt.autoN && P.prompt.k == 3 && now_() - P.prompt.t0 >= 10) { P.prompt.autoN = 0; still_note(); next_auto(); }
     if (!P.live) return; /* a new episode is being found */
     const char *r = res_of_video(video_width(), video_height()); if (*r && !P.isTrailer) P.res = r;
     info_update();
@@ -3371,7 +3393,7 @@ static void draw_osd(void) {
         x -= 16; } }
     if (pr->k == 3) { float top = PG.card ? PG.prY[0] : H - pb - ui_pill_height(1); marks_capsule(W - rm, top - 16); } /* the marks over the buttons (or the next-up card), right edges in line */
     gfx_offset_pop(); gfx_opacity_pop(); }
-  dly_draw(); pos_draw(); if (P.mode != 6) live_card_draw(); if (hub_player_mode()) hub_draw(); /* (the hub opened from Home is the page's: never drawn again over the picture) */ lglass_light(0);
+  dly_draw(); pos_draw(); still_draw(); if (P.mode != 6) live_card_draw(); if (hub_player_mode()) hub_draw(); /* (the hub opened from Home is the page's: never drawn again over the picture) */ lglass_light(0);
 }
 /* a credits button as the phone draws it: the one with the focus solid white with dark words, the other glass; the
    countdown's accent fills it from its left; OK presses it a little */
@@ -3866,6 +3888,7 @@ void player_ptr(int type, float x, float y) {
   if (type == 2) { if (P.barDown && onBar) { ptr_hv(1, x); double d = dur(); if (d > 0) { P.seekT = P.hvP * d; P.seekScrub = 1; commit_seek(); } } P.barDown = 0; return; } /* the bar seeks on release, where the pointer is then */
   int down = type == 1;
   if (P.mode == 7) { pstudio_ptr(x, y, down); return; } /* (the Player studio: its stops and choices) */
+  if (P.mode == 8) { still_done(still_ptr(x, y, down)); return; }
   if (P.mode == 5 && P.styK) return; /* (the style card: the remote's keys) */
   if (P.mode == 5) { if (down && PZ.h > 0 && y >= PZ.y && y <= PZ.y + PZ.h) { if (x >= PZ.ux && x <= PZ.ux + PZ.uw) pos_change(y < PZ.y + PZ.h / 2 ? 1 : -1); else if (x >= PZ.ox && x <= PZ.ox + PZ.ow) pos_close(); } return; } /* the position card: its keys and Done */
   if (P.mode == 4) { /* the delay card: its buttons; elsewhere the picture stays as it is */

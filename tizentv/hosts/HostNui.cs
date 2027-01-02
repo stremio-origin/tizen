@@ -72,6 +72,7 @@ namespace StremioOrigin.Host
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void LowFn();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void NewerFn();
 
+        internal static StremioOrigin.TitleRequest.Send Title;
         public static InitFn Init; public static FrameFn Frame; public static KeyFn Key; public static LifeFn Life;
         public static WindowFn Window; public static ErrorFn Error; public static ConfigFn Config; public static PlayingFn Playing;
         public static ClipFn Clip; public static LowFn Low; public static NewerFn Newer;
@@ -111,6 +112,8 @@ namespace StremioOrigin.Host
             Init = Get<InitFn>(h, "sb_host_init", ref miss); Frame = Get<FrameFn>(h, "sb_host_frame", ref miss);
             Key = Get<KeyFn>(h, "sb_host_key", ref miss); Error = Get<ErrorFn>(h, "sb_host_error", ref miss);
             string optional = null;
+            Get<StremioOrigin.PreviewPublisher.Register>(h, "sb_host_preview", ref optional)?.Invoke(StremioOrigin.PreviewPublisher.Callback);
+            Title = Get<StremioOrigin.TitleRequest.Send>(h, "sb_host_title", ref optional);
             Life = Get<LifeFn>(h, "sb_host_life", ref optional); Window = Get<WindowFn>(h, "sb_host_window", ref optional);
             Config = Get<ConfigFn>(h, "sb_host_config", ref optional); Playing = Get<PlayingFn>(h, "sb_host_playing", ref optional);
             Clip = Get<ClipFn>(h, "sb_host_clip", ref optional); Low = Get<LowFn>(h, "sb_host_low_memory", ref optional);
@@ -372,7 +375,7 @@ namespace StremioOrigin.Host
         {
             if (!running || appEnded) return false;
             int r;
-            try { r = Lib.Frame(); }
+            try { title.Deliver(Lib.Title); r = Lib.Frame(); }
             catch { r = -1; }
             if (r < 0) { appEnded = true; return false; }   // the app's loop has returned: the main thread closes the host
             if (r == 0) return false;                        // the app was late for this frame (only with a wait limit): nothing new to show
@@ -532,8 +535,10 @@ namespace StremioOrigin.Host
         // The TV's menu opens and reopens an app with an app control, on some sets without a resume: our windows are
         // brought back then, the main one first when it was hidden (the player's picture is under it), the drawing
         // surface above it. On HOST_B only when one of them is hidden, so a first start is left alone.
+        readonly StremioOrigin.TitleRequest title = new StremioOrigin.TitleRequest();
         protected override void OnAppControlReceived(Tizen.Applications.AppControlReceivedEventArgs e)
         {
+            title.Receive(e);
             try { base.OnAppControlReceived(e); } catch { }
 #if !HOST_D
             if (failed || leaving || surface == null) return;

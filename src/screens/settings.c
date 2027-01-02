@@ -6,6 +6,9 @@
 #include "screens/settings.h"
 #include "screens/whos.h"
 #include "core/profiles.h"
+#ifdef SB_TPK
+#include "platform/tizen/preview.h"
+#endif
 #include "ui/face.h"
 #include "screens/homeedit.h"
 #include "screens/pstudio.h"
@@ -250,6 +253,10 @@ static void ts_closed(void *ud) { (void)ud; play_layout(); S.dirty = 1; }
 static void play_layout(void) {
   int on = strcmp(store_get("bgTrailer", "true"), "false") != 0, n = 0;
   playS[n++] = playBase[4]; if (best_on() && !home_rows_only()) playS[n++] = playBase[15]; /* (Play from Home: under the best stream, while it is on) */ playS[n++] = playBase[1]; /* (picture size, the next episode card and skip intro: in the Player studio, its row above) */ { const TvCaps *tc = best_caps(); if (tc && tc->dv) playS[n++] = playBase[7]; }
+#ifdef SB_TPK
+  set_s(&playS[n++], TV_PREVIEW_KEY, "Share Continue Watching with Samsung Home",
+        "Other TV apps can read these titles. Requires one unlocked adult profile.", OO, 2, "false");
+#endif
   playS[n++] = playBase[13]; /* torrents: how they connect, where they download, then their USB cache, last */
   ts_row(); playS[n++] = playBase[14];
   iUsb = n; playS[n++] = playBase[5]; /* the USB cache, last */

@@ -2,6 +2,9 @@
    profile exists: { "acct", "ctr", "active", "ask", "list":[records] }. Each extra profile's own keys live in
    profile-<pacct>-<id>.json beside it, read only while it is in use. */
 #include "core/profiles.h"
+#ifdef SB_TPK
+#include "platform/tizen/preview.h"
+#endif
 #include "core/store.h"
 #include "platform/plat.h"
 #include "sha256.h"
@@ -187,6 +190,9 @@ void profiles_account_enter(const char *a) {
   else store_person_attach(NULL, NULL);
 }
 void profiles_account_leave(void) {
+#ifdef SB_TPK
+  store_remove(TV_PREVIEW_KEY);
+#endif
   cJSON *p = pl(); store_person_attach(NULL, NULL);
   if (p && pacct[0]) {
     cJSON *c = cJSON_Duplicate(p, 1); cJSON_DeleteItemFromObjectCaseSensitive(c, "active"); cJSON_AddStringToObject(c, "active", PROF_MAIN);

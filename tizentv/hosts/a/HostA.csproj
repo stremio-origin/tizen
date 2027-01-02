@@ -21,6 +21,8 @@
     <Compile Include="../../StartTrace.cs" />
     <Compile Include="../../FailText.cs" />
     <Compile Include="../../TvKeyboard.cs" />
+    <Compile Include="../../TitleRequest.cs" />
+    <Compile Include="../../PreviewPublisher.cs" />
     <Compile Include="../../start/StartCode.cs" />
     <Compile Include="../../start/Qr.cs" />
     <Compile Include="../../start/FailLayout.cs" />

@@ -16,6 +16,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../HostNui.cs" />
+    <Compile Include="../../TitleRequest.cs" />
+    <Compile Include="../../PreviewPublisher.cs" />
     <Compile Include="../../start/StartCode.cs" />
     <Compile Include="../../start/Qr.cs" />
     <Compile Include="../../start/FailLayout.cs" />

@@ -32,6 +32,7 @@ namespace StremioOrigin
         public static TerminouDel Terminou;
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void VidaDel(int frente);
+        internal static TitleRequest.Send Title;
         public static VidaDel Vida; // (optional: the app sent to the back or brought in front)
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int TextoPedidoDel();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void TextoDel(IntPtr utf8);
@@ -108,8 +109,10 @@ namespace StremioOrigin
             }
         }
 
+        readonly TitleRequest title = new TitleRequest();
         protected override void OnCreate()
         {
+            AppControlReceived += (sender, args) => title.Receive(args);
             base.OnCreate();
 #if SB_NETLOG
             NetLogStart();
@@ -237,6 +240,7 @@ namespace StremioOrigin
             }
             if (!rodando) { try { glClearColor(0f, 0f, 0f, 1f); glClear(GL_COLOR_BUFFER_BIT); } catch (Exception e) { if (!clearSaid) { clearSaid = true; Log("clear: " + e.Message); } } return true; } // (nothing drawn yet: black, never an undrawn buffer)
             if (!teclasReservadas) { teclasReservadas = true; ReservaTeclasMidia(); }
+            title.Deliver(SbLib.Title);
             int r = SbLib.Quadro();
             if (r < 0 && !primeiroQuadro)
             {   // the app stopped before its first picture: why, on screen (its own last log lines), never a silent close
@@ -638,6 +642,10 @@ namespace StremioOrigin
             IntPtr pErr = resolve("sb_host_error");
             IntPtr pTec = resolve("sb_host_key");
             IntPtr pTer = resolve("sb_host_finished");
+            IntPtr preview = resolve("sb_host_preview");
+            if (preview != IntPtr.Zero) Marshal.GetDelegateForFunctionPointer<PreviewPublisher.Register>(preview)(PreviewPublisher.Callback);
+            IntPtr pTitle = resolve("sb_host_title");
+            if (pTitle != IntPtr.Zero) SbLib.Title = Marshal.GetDelegateForFunctionPointer<TitleRequest.Send>(pTitle);
             IntPtr pVida = resolve("sb_host_life");
             if (pVida != IntPtr.Zero) SbLib.Vida = Marshal.GetDelegateForFunctionPointer<SbLib.VidaDel>(pVida);
             IntPtr pTp = resolve("sb_host_text_wanted"), pTx = resolve("sb_host_text");

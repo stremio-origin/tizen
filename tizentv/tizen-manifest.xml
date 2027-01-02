@@ -3,6 +3,7 @@
   <profile name="tv" />
   <ui-application appid="StrOrigTV1.StremioOrigin" exec="StremioOrigin.HostA.dll" type="dotnet"
                   multiple="false" taskmanage="true" nodisplay="false" launch_mode="single">
+    <metadata key="http://samsung.com/tv/metadata/use.preview" value="bg_service" />
     <label>Stremio Origin</label>
     <icon>StremioOriginTile.png</icon>
   </ui-application>

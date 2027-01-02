@@ -1,13 +1,17 @@
-/* The faces of the profiles: no picture files. A face is one of 16 characters (animals and a few creatures) on a disc
-   of one of 20 colours: the seed names the character (seed % FACE_KINDS), the palette the disc, 5 bytes to sync and
-   the same on every platform. Drawn live with circles and rounded boxes each frame (nothing rasterised, no texture,
-   nothing to wait for), so they are alive: they breathe, blink, look about, and a few twitch an ear or an antenna. */
+/* The faces of the profiles: no picture files. A face is one of 16 characters (animals and a few creatures) or one of 16
+   objects (a billiard ball, dice, a mug...) on a disc of one of 20 colours: the seed names the character
+   (seed % FACE_KINDS) or the object (a range of its own, from FACE_OBJ0: an app from before them shows a character), the
+   palette the disc, 5 bytes to sync and the same on every platform. Drawn live with circles and rounded boxes each frame
+   (nothing rasterised, no texture, nothing to wait for), so they are alive: the characters breathe, blink, look about,
+   and a few twitch an ear or an antenna; the ball rolls, the dice hop, the mug steams. */
 #ifndef SB_FACE_H
 #define SB_FACE_H
 #include <stdint.h>
 
 #define FACE_PALETTES 20
 #define FACE_KINDS 16
+#define FACE_OBJECTS 16
+#define FACE_OBJ0 1000u      /* the objects' seeds: this one and the next 15 */
 #define FACE_STARTERS FACE_KINDS
 extern const unsigned face_starters[FACE_STARTERS];  /* the characters, in the order the grid shows them */
 
@@ -15,9 +19,12 @@ typedef struct { float lookX, lookY; /* -1..1: where the eyes look */ float blin
 
 void     face_colors(int pal, uint32_t *ground, uint32_t *figure); /* a palette's colour (0xAARRGGBB); figure: the same */
 uint32_t face_glow(unsigned seed, int pal);         /* the colour the page's glows and highlights take for this face */
-int      face_kind(unsigned seed);                  /* which character (0..FACE_KINDS-1) */
+int      face_kind(unsigned seed);                  /* which character (0..FACE_KINDS-1), or object (FACE_KINDS..FACE_KINDS+FACE_OBJECTS-1) */
 void     face_tick(float dt);                       /* once a frame: the faces' own clock (breathing, blinking) */
 /* a face centred on (cx, cy), d across (layout units); life NULL: it lives by itself (blinks, glances about) */
 void     face_draw(unsigned seed, int pal, float cx, float cy, float d, const FaceLife *life, float alpha);
 void     face_cache_clear(void);                    /* (nothing kept: kept for the callers) */
+/* ui/objface.c, for face_draw alone: an object over the disc already there (its centre and radius, the edges' width, the
+   level of detail, the clock, its own moment) */
+void     objface_draw(int obj, float cx, float cy, float r, float edge, int lv, float t, float ph);
 #endif

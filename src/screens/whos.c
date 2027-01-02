@@ -52,7 +52,7 @@ static struct {
   /* choosing: the face flies to the top bar */
   int choosing; double chooseAt; float fx, fy, fd; char chosen[12];
   int prev; double modeAt; double lockAt; float lfx, lfy, lfd; /* the page before (crossfading out), since when; the lock's face from where it was */
-  Tween fT[PROF_MAX + 1], fR[ER_N], fName, fC[FACE_KINDS], fK[12]; /* focus, each in its place: tiles, rows, the name, grid cells, pad keys */
+  Tween fT[PROF_MAX + 1], fR[ER_N], fName, fC[FACE_KINDS + FACE_OBJECTS], fK[12]; /* focus, each in its place: tiles, rows, the name, grid cells, pad keys */
   int startShown;
 } W;
 static Screen page, strip;
@@ -113,6 +113,9 @@ static int may_skip_lock(const char *id, int forEdit) { (void)forEdit; return !p
 static void lock_open(const char *id, int forWhat) { W.lockAt = app_now(); W.lfx = W.mode == M_PICK ? tile_x(index_of(id)) : W.mode == M_EDIT ? (app_rtl() ? SB_W - 520 : 520) : SB_W / 2; W.lfy = W.mode == M_PICK ? ROWY : W.mode == M_EDIT ? 470 : 300; W.lfd = W.mode == M_EDIT ? ED_FACE : FD; snprintf(W.lockId, sizeof W.lockId, "%s", id); W.lockFor = forWhat; W.nd = 0; W.dig[0] = 0; W.pad = 4; set_mode(M_LOCK); tween_set(&W.squint, 0); }
 
 /* ---- the editor ---- */
+/* the grid of faces: eight across, the animals in the first four columns, the objects in the others */
+static unsigned cell_seed(int g) { int r = g / 8, c = g % 8; return c < 4 ? face_starters[r * 4 + c] : FACE_OBJ0 + (unsigned)(r * 4 + c - 4); }
+static int cell_of(unsigned seed) { for (int g = 0; g < FACE_KINDS + FACE_OBJECTS; g++) if (face_kind(cell_seed(g)) == face_kind(seed)) return g; return 0; }
 static void edit_open(const char *id) {
   /* the face grows out of where it was (its tile, the lock's face, the Add tile) into the editor's */
   if (W.mode == M_LOCK) { W.efx = SB_W / 2; W.efy = 300; W.efd = FD; } else { int i = id ? index_of(id) : profiles_count(); W.efx = tile_x(i); W.efy = ROWY; W.efd = FD * (i <= PROF_MAX && W.grow[i].s > 0.5f ? W.grow[i].s : 1); }
@@ -192,12 +195,12 @@ static int key(int k) {
       else if (k == K_BACK) { size_t n = strlen(W.name); if (n) { n--; while (n && (W.name[n] & 0xc0) == 0x80) n--; W.name[n] = 0; } /* (a letter erased, as the sign-in's fields) */
         else { start_text(0); if (W.isNew) edit_back(); } } /* (empty: Back leaves the name) */
       return 1; }
-    if (W.sub) { /* the grid of faces (4 x 4) or of colours (4 x 3) */
-      int n = W.row == ER_FACE ? FACE_KINDS : FACE_PALETTES, cols = 4, g = W.gsel;
+    if (W.sub) { /* the grid of faces (the animals, 4 x 4, and the objects beside them, 4 x 4) or of colours (4 x 5) */
+      int n = W.row == ER_FACE ? FACE_KINDS + FACE_OBJECTS : FACE_PALETTES, cols = W.row == ER_FACE ? 8 : 4, g = W.gsel;
       if (k == K_BACK) { W.sub = 0; tween_to(&W.subK, 0, 0.3f, EASE_OUT); return 1; }
       if (k == K_LEFT && g % cols) g--; else if (k == K_RIGHT && g % cols < cols - 1 && g + 1 < n) g++; else if (k == K_UP && g >= cols) g -= cols; else if (k == K_DOWN && g + cols < n) g += cols;
       else if (k == K_OK) {
-        if (W.row == ER_FACE) W.seed = face_starters[g]; else W.pal = g; profiles_set_face(W.edId, W.seed, W.pal); W.sub = 0; tween_to(&W.subK, 0, 0.3f, EASE_OUT); orbs_push(&W.co, ORB_DONE, 0.8f); return 1; }
+        if (W.row == ER_FACE) W.seed = cell_seed(g); else W.pal = g; profiles_set_face(W.edId, W.seed, W.pal); W.sub = 0; tween_to(&W.subK, 0, 0.3f, EASE_OUT); orbs_push(&W.co, ORB_DONE, 0.8f); return 1; }
       else { nudge_start(&W.nudge, k); return 1; }
       W.gsel = g; return 1; }
     int n = edit_rows();
@@ -207,7 +210,7 @@ static int key(int k) {
     else if (k == K_UP && W.row > 0) W.row--; else if (k == K_DOWN && W.row < n - 1) W.row++;
     else if (k == K_OK) {
       if (0) {}
-      else if (W.row == ER_FACE || W.row == ER_COL) { W.sub = 1; W.gsel = W.row == ER_COL ? W.pal : face_kind(W.seed); tween_to(&W.subK, 1, 0.35f, EASE_OUT); }
+      else if (W.row == ER_FACE || W.row == ER_COL) { W.sub = 1; W.gsel = W.row == ER_COL ? W.pal : cell_of(W.seed); tween_to(&W.subK, 1, 0.35f, EASE_OUT); }
       else if (W.row == ER_LOCK) { if (profiles_locked(W.edId)) { profiles_set_pin(W.edId, NULL); orbs_push(&W.co, ORB_OK, 0.8f); } else lock_open(W.edId, LP_SET); /* (as every lock opens: the face rises from the editor, the pad comes in) */ }
       else if (W.row == ER_DEL) { W.delHold = 1; W.delAt = app_now(); sound_play(SND_HOLD); } } /* (only a long hold deletes: a press just shows how) */
     else nudge_start(&W.nudge, k);
@@ -309,7 +312,7 @@ static void hit_name(int i, int b) { (void)i; (void)b; if (W.mode == M_EDIT && !
 static void hit_cell(int i, int b) { (void)b; if (W.sub) W.gsel = i; }
 static void draw_edit(int outgoing) {
   int rtl = app_rtl(); float lift = W.osk.a.v * (osk_height() + 40) * 0.55f;
-  unsigned seed = W.sub && W.row == ER_FACE ? face_starters[W.gsel] : W.seed; int pal = W.sub && W.row == ER_COL ? W.gsel : W.pal; /* (the highlight shows it large at once) */
+  unsigned seed = W.sub && W.row == ER_FACE ? cell_seed(W.gsel) : W.seed; int pal = W.sub && W.row == ER_COL ? W.gsel : W.pal; /* (the highlight shows it large at once) */
   float tx = rtl ? SB_W - 520 : 520, ty = 470 - lift, k = stag(W.edAt, 0, 0), kf = mv(W.edAt, 0.42f);
   float out = outgoing ? xf_t() : 0; if (outgoing) { kf = W.mode == M_LOCK ? 1 : 1 - mv(W.modeAt, (float)XF); k = 1 - out; } /* (going: the same way back, the face into its tile; to the lock: it stays, the lock takes it) */
   float fx = W.efx + (tx - W.efx) * kf, fy = W.efy + (ty - W.efy) * kf, fd = W.efd + (ED_FACE - W.efd) * kf; FaceLife l = { 0, 0.15f, 0, 0 }; /* (it grows out of its tile into its place) */
@@ -339,12 +342,12 @@ static void draw_edit(int outgoing) {
         icon_draw("pf_delete", rtl ? vx : vx - 34, y + rh / 2 - 17, 34, red); if (W.delHold) { float hp = del_k(); if (hp > 0) hold_trace_draw(x, y, rw, rh, rh / 2, ease_apply(EASE_IN_OUT, hp)); } }
       gfx_scale_pop(); hit_add(x, y, rw, rh, hit_row, NULL, i, 0); gfx_opacity_pop(); }
     gfx_opacity_pop(); }
-  if (sk > 0.01f) { gfx_opacity_push(sk); int faces = W.row == ER_FACE, cnt = faces ? FACE_KINDS : FACE_PALETTES, rows = (cnt + 3) / 4; const float c = faces ? 112 : 84, g = faces ? 22 : 24; /* (twenty colours: five rows of four, as tall as the faces) */
-    float gw = 4 * c + 3 * g, gh = rows * c + (rows - 1) * g, gx = rx + rw / 2 - gw / 2, gy = ty - gh / 2 + 16 * (1 - sk); /* (centred on the face's line) */
-    for (int i = 0; i < cnt; i++) { int col = i % 4, r = i / 4; float x = gx + (rtl ? 3 - col : col) * (c + g) + c / 2, y = gy + r * (c + g) + c / 2; int f = i == W.gsel; if (f) { x += nudge_x(&W.nudge); y += nudge_y(&W.nudge); }
+  if (sk > 0.01f) { gfx_opacity_push(sk); int faces = W.row == ER_FACE, cnt = faces ? FACE_KINDS + FACE_OBJECTS : FACE_PALETTES, cols = faces ? 8 : 4, rows = (cnt + cols - 1) / cols; const float c = faces ? 86 : 84, g = faces ? 18 : 24; /* (twenty colours: five rows of four, as tall as the faces) */
+    float gw = cols * c + (cols - 1) * g, gh = rows * c + (rows - 1) * g, gx = rx + rw / 2 - gw / 2, gy = ty - gh / 2 + 16 * (1 - sk); /* (centred on the face's line) */
+    for (int i = 0; i < cnt; i++) { int col = i % cols, r = i / cols; float x = gx + (rtl ? cols - 1 - col : col) * (c + g) + c / 2, y = gy + r * (c + g) + c / 2; int f = i == W.gsel; if (f) { x += nudge_x(&W.nudge); y += nudge_y(&W.nudge); }
       float ck = fa(&W.fC[i], f && W.sub), cd = c * (1 + 0.1f * ck); /* (the cell it is on grows and rings, in place) */
       if (ck > 0.01f) gfx_ring_out(x - cd / 2 - 7, y - cd / 2 - 7, cd + 14, cd + 14, cd / 2 + 7, 3, col_alpha(TH, ck));
-      if (faces) face_draw(face_starters[i], W.pal, x, y, cd, NULL, 1); else { uint32_t gc; face_colors(i, &gc, NULL); gfx_circle(x, y, cd / 2, gc); }
+      if (faces) face_draw(cell_seed(i), W.pal, x, y, cd, NULL, 1); else { uint32_t gc; face_colors(i, &gc, NULL); gfx_circle(x, y, cd / 2, gc); }
       hit_add(x - c / 2, y - c / 2, c, c, hit_cell, NULL, i, 0); }
     gfx_opacity_pop(); }
   if (W.osk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&W.osk, SB_W / 2 - kw / 2, SB_H - osk_height() - 50 + (1 - W.osk.a.v) * 40, kw); } }

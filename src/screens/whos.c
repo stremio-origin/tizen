@@ -69,7 +69,7 @@ static int tiles(void) { int n = profiles_count(); return n + (n < PROF_MAX ? 1 
 static int is_add(int i) { return i >= profiles_count(); }
 static float tile_x(int i) { int n = tiles(); float tot = n * FD + (n - 1) * FGAP, x = SB_W / 2 - tot / 2 + FD / 2 + i * (FD + FGAP); return app_rtl() ? SB_W - x : x; }
 static int index_of(const char *id) { for (int i = 0; i < profiles_count(); i++) if (!strcmp(profiles_at(i)->id, id)) return i; return 0; }
-static const char *name_of(const Profile *p) { static char b[4][64]; static int k; k = (k + 1) & 3; if (!p->name[0]) return "\xe2\x80\xa2"; profiles_short(p->name, b[k], sizeof b[k]); return b[k]; } /* (8 characters at most: an older, longer one shown cut) */
+static const char *name_of(const Profile *p) { static char b[4][64]; static int k; k = (k + 1) & 3; if (!p->name[0]) return "\xe2\x80\xa2"; profiles_short(p->name, b[k], sizeof b[k]); return b[k]; } /* (PROF_NAME_MAX at most: an older, longer one shown cut) */
 
 /* ---- the pages: one at a time, crossfading (the one before fades out as the new one comes in) ---- */
 #define XF 0.3 /* the crossfade */
@@ -157,7 +157,7 @@ static void name_done(void) {
   if (W.isNew) { char id[12]; if (!profiles_add(s, W.seed, W.pal, id, sizeof id)) { edit_back(); return; } snprintf(W.edId, sizeof W.edId, "%s", id); W.isNew = 0; W.row = ER_FACE; W.edAt = app_now() - 0.5; orbs_push(&W.co, ORB_DONE, 1); } /* (its rows come in now) */
   else profiles_rename(W.edId, s); }
 static int cps(const char *s) { int n = 0; for (; *s; s++) if (((unsigned char)*s & 0xc0) != 0x80) n++; return n; }
-static void edit_text(const char *u) { if (!W.typing) return; size_t n = strlen(W.name); if (!strcmp(u, "\b")) { while (n && ((unsigned char)W.name[n - 1] & 0xc0) == 0x80) n--; if (n) n--; W.name[n] = 0; return; } /* (the TV keyboard's delete: #113) */ for (const char *p = u; *p; p++) { if ((unsigned char)*p < 0x20 || n >= 60) continue; if (((unsigned char)*p & 0xc0) != 0x80 && cps(W.name) >= PROF_NAME_MAX) { nudge_start(&W.nudge, K_RIGHT); break; } W.name[n++] = *p; W.name[n] = 0; } } /* (8 characters at most) */
+static void edit_text(const char *u) { if (!W.typing) return; size_t n = strlen(W.name); if (!strcmp(u, "\b")) { while (n && ((unsigned char)W.name[n - 1] & 0xc0) == 0x80) n--; if (n) n--; W.name[n] = 0; return; } /* (the TV keyboard's delete: #113) */ for (const char *p = u; *p; p++) { if ((unsigned char)*p < 0x20 || n >= 60) continue; if (((unsigned char)*p & 0xc0) != 0x80 && cps(W.name) >= PROF_NAME_MAX) { nudge_start(&W.nudge, K_RIGHT); break; } W.name[n++] = *p; W.name[n] = 0; } } /* (PROF_NAME_MAX at most) */
 
 /* Delete fills over 1.4 s of a held OK (twice the other holds): a quick press, or two, never gets there */
 static float del_k(void) { float x = (float)((app_now() - W.delAt - 0.2) / 1.2); return x < 0 ? 0 : x > 1 ? 1 : x; }
@@ -186,7 +186,7 @@ static int key(int k) {
     if (W.typing && !plat_text_input()) { /* the TV's keyboard: Back leaves it (a new profile: not made), its own key erases; Done with no name leaves too */
       int empty = 1; for (const char *q = W.name; *q; q++) if (*q != ' ') empty = 0;
       if (k == K_BACK || (k == K_OK && W.osk.r == 4 && W.osk.c >= 3 && empty)) { if (W.isNew) edit_back(); else { start_text(0); const Profile *p = profiles_get(W.edId); if (p) snprintf(W.name, sizeof W.name, "%s", p->name); } return 1; }
-      if (k == K_OK && W.osk.r < 4 && cps(W.name) >= PROF_NAME_MAX) { nudge_start(&W.nudge, K_RIGHT); return 1; } /* (8 characters at most) */
+      if (k == K_OK && W.osk.r < 4 && cps(W.name) >= PROF_NAME_MAX) { nudge_start(&W.nudge, K_RIGHT); return 1; } /* (PROF_NAME_MAX at most) */
       if (osk_key(&W.osk, k, W.name, 61) == 2) name_done(); return 1; }
     if (W.typing) { if (k == K_OK) name_done();
       else if (k == K_BACK) { size_t n = strlen(W.name); if (n) { n--; while (n && (W.name[n] & 0xc0) == 0x80) n--; W.name[n] = 0; } /* (a letter erased, as the sign-in's fields) */
@@ -271,7 +271,7 @@ static void draw_row(float a, int hide) { /* hide: the tile whose face is moving
       gfx_shadow(cx - d / 2, cy - d / 2 + 14, d, d, d / 2, 40, BLACK_A(90));
       face_draw(p->seed, p->pal, cx, cy, d, &l, 1);
       if (f && W.holding) { float hp = app_hold_k(W.okAt); if (hp > 0) hold_trace_draw(cx - d / 2, cy - d / 2, d, d, d / 2, ease_apply(EASE_IN_OUT, hp)); }
-      float ny = ROWY + FD / 2 * 1.18f + 26; text_draw(name_of(p), cx, ny, NAMEPX, k > 0.5f ? 700 : 500, nc, 0, FD + FGAP - 8, ALIGN_CENTER);
+      float ny = ROWY + FD / 2 * 1.18f + 26; { const char *nm = name_of(p); text_draw(nm, cx, ny, text_fit_px(nm, NAMEPX, 24, 700, 0, FD + FGAP - 8), k > 0.5f ? 700 : 500, nc, 0, FD + FGAP - 8, ALIGN_CENTER); }
       if (profiles_locked(p->id)) icon_draw("pf_lock", cx - 13, ny + text_line_height(NAMEPX) + 10, 26, col_mix(WHITE_A(120), WHITE_A(220), k)); }
     hit_add(cx - FD / 2, ROWY - FD / 2, FD, FD + 90, hit_tile, hit_tile_act, i, 0);
     gfx_opacity_pop(); }
@@ -433,7 +433,9 @@ static void strip_draw_(void) {
     gfx_opacity_push(clampf(e, 0, 1) * a);
     if (k > 0.01f) gfx_ring_out(cx - d / 2 - 1, cy - d / 2 - 1, d + 2, d + 2, d / 2 + 1, 3, col_alpha(0xffffffffu, 0.9f * k)); /* (on the circle itself) */
     if (i < S.n) { const Profile *p = profiles_at(S.idx[i]); gfx_shadow(cx - d / 2, cy - d / 2 + 8, d, d, d / 2, 22, BLACK_A(90)); face_draw(p->seed, p->pal, cx, cy, d, NULL, 1);
-      text_draw(name_of(p), cx, cy0 + c / 2 + 12, 22, k > 0.5f ? 700 : 500, col_mix(WHITE_A(170), WHITE_A(255), k), 0, c + g - 6, ALIGN_CENTER);
+      { const char *nm = name_of(p); char a[64], b[64]; float mw = c + g - 6, ny = cy0 + c / 2 + 12; uint32_t nc = col_mix(WHITE_A(170), WHITE_A(255), k); int w = k > 0.5f ? 700 : 500;
+        if (text_width(nm, 20, 700, 0) > mw && text_two_lines(nm, a, b)) { int px = text_fit_px(b, text_fit_px(a, 20, 16, 700, 0, mw), 16, 700, 0, mw); text_draw(a, cx, ny, px, w, nc, 0, mw, ALIGN_CENTER); text_draw(b, cx, ny + px * 1.1f, px, w, nc, 0, mw, ALIGN_CENTER); }
+        else text_draw(nm, cx, ny, text_fit_px(nm, 22, 16, 700, 0, mw), w, nc, 0, mw, ALIGN_CENTER); }
       if (profiles_locked(p->id)) icon_draw("pf_lock", cx + d / 2 - 22, cy + d / 2 - 22, 22, WHITE_A(220)); }
     else { gfx_circle(cx, cy, d / 2, col_mix(WHITE_A(22), WHITE_A(48), k)); icon_draw("pf_edit", cx - 20, cy - 20, 40, col_mix(WHITE_A(180), WHITE_A(255), k)); } /* (the pencil: Who's watching, to change who and how) */
     hit_add(cx - c / 2, cy - c / 2, c, c + 40, hit_strip, NULL, i, 0); gfx_opacity_pop(); } }

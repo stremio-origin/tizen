@@ -14,7 +14,7 @@
 #include "cJSON.h"
 
 #define PROF_MAX 5          /* profiles on an account, main included */
-#define PROF_NAME_MAX 8     /* a name: 1 to 8 characters (it shows whole in the clock's glass and under every face) */
+#define PROF_NAME_MAX 16    /* a name: 1 to 16 characters; where it is tight it is written smaller (ui/text.h text_fit_px) */
 #define PROF_PALETTES 20   /* a face's colours (ui/face.h FACE_PALETTES) */
 #define PROF_MAIN "main"    /* the main profile: always there, never deleted; its library IS the account's */
 

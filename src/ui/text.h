@@ -66,4 +66,9 @@ int text_wrapped_ready(const char *utf8, float maxW, int maxLines, int px, int w
 int text_wrap_count(const char *utf8, float maxW, int maxLines, int px, int weight, float tracking);
 
 void text_stats(double *lineMs, double *widthMs, int *raster, int *shape, int *lookups); /* since the last call */
+/* the size a line of its own takes to fit in w: px, or smaller, down to least (then text_draw cuts it) */
+static inline int text_fit_px(const char *s, int px, int least, int weight, float tracking, float w) { while (px > least && text_width(s, px, weight, tracking) > w) px--; return px; }
+/* a name of two words or more in two lines, cut at the space nearest its middle (bytes will do): 0 with no space. a and b take as much as s */
+static inline int text_two_lines(const char *s, char *a, char *b) { int n = 0, at = -1, k, d = 1 << 20; while (s[n]) n++; for (k = 1; k < n - 1; k++) if (s[k] == ' ') { int e = 2 * k - n; if (e < 0) e = -e; if (e < d) d = e, at = k; }
+  if (at < 0) return 0; for (k = 0; k < at; k++) a[k] = s[k]; a[at] = 0; for (k = at + 1; k <= n; k++) b[k - at - 1] = s[k]; return 1; }
 #endif

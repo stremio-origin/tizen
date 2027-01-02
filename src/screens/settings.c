@@ -1024,7 +1024,7 @@ static void draw_pcard(const Setting *o, int i, float x, float y, float w, float
     gfx_shadow(cx - fd / 2, fy - fd / 2 + 10, fd, fd, fd / 2, 28, BLACK_A(70)); face_draw(p->seed, p->pal, cx, fy, fd, NULL, 1);
     if (i < PROF_MAX + 2) { float ax = cx - fd / 2, ay = fy, bx = cx + fd / 2, by = fy; gfx_xform_point(&ax, &ay); gfx_xform_point(&bx, &by); float g = gfx_scale(); pcFx[i] = (ax + bx) / 2 / g; pcFy[i] = ay / g; pcFd[i] = fabsf(bx - ax) / g; }
     if (profiles_locked(p->id)) { float bx = cx + fd * 0.36f, by = fy + fd * 0.36f; gfx_circle(bx, by, 19, RGBA(30, 27, 40, 235)); icon_draw("pf_lock", bx - 12, by - 12, 24, WHITE_A(230)); } /* (locked: a small lock on the face's corner) */
-    char nm[64]; profiles_short(o->lb, nm, sizeof nm); text_draw(nm, cx, y + 30 + fd + 22, 30, k > 0.5f ? 700 : 600, col_mix(WHITE_A(200), WHITE_A(255), k), 0, w - 28, ALIGN_CENTER); }
+    char nm[64]; profiles_short(o->lb, nm, sizeof nm); text_draw(nm, cx, y + 30 + fd + 22, text_fit_px(nm, 30, 18, 700, 0, w - 28), k > 0.5f ? 700 : 600, col_mix(WHITE_A(200), WHITE_A(255), k), 0, w - 28, ALIGN_CENTER); }
   else { /* Add: a dotted circle with a plus */
     uint32_t c = col_mix(WHITE_A(110), WHITE_A(235), k); float r = fd / 2 - 4;
     for (int d = 0; d < 28; d++) { float a = d * 6.2832f / 28; gfx_circle(cx + cosf(a) * r, fy + sinf(a) * r, 2.6f, c); }

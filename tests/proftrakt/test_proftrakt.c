@@ -114,8 +114,8 @@ static void test_limits(void) {
   fresh(); sign_in("acctAAAA1111");
   CHECK(!profiles_add("", 1, 1, id, sizeof id), "an empty name refused");
   CHECK(!profiles_add("   ", 1, 1, id, sizeof id), "a name of spaces refused");
-  CHECK(!profiles_add("ABCDEFGHI", 1, 1, id, sizeof id), "nine letters refused");
-  CHECK(profiles_add("ABCDEFGH", 1, 1, id, sizeof id), "eight accepted");
+  CHECK(!profiles_add("ABCDEFGHIJKLMNOPQ", 1, 1, id, sizeof id), "seventeen letters refused");
+  CHECK(profiles_add("ABCDEFGHIJKLMNOP", 1, 1, id, sizeof id), "sixteen accepted");
   CHECK(profiles_add("سارة", 1, 1, id, sizeof id) && !strcmp(profiles_get(id)->name, "سارة"), "Arabic, counted by letters not bytes");
   CHECK(profiles_add("Zoë😀", 1, 1, id, sizeof id), "accents and an emoji");
   CHECK(!profiles_rename(id, ""), "renamed to nothing: refused"); CHECK(profiles_rename(id, "Zed") && !strcmp(profiles_get(id)->name, "Zed"), "renamed");

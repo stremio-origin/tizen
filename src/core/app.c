@@ -370,6 +370,9 @@ void app_clock_face_next(void) { clockFaceAsk = 1; }
 static int clock_face_on(void) { return (clockLiquid || clockFaceAsk) && profiles_on() && SCR != SCR_LOGIN; }
 static float clockW(void) { return text_width(app_clock_12() ? "00:00 PM" : "00:00", CLOCK_PX, 600, -0.6f); }
 static float clockNameW; /* the name's room as the glass opens (focused) */
+/* how wide a name may open it: up to the tabs, whose words can be long (the clock's glass at rest is x wide from the edge) */
+static float clock_name_room(float W) { float a = SB_W, b = 0; for (int i = NAV_DISC; i <= NAV_LIB; i++) if (topNav.chipW[i] > 0) { a = fminf(a, topNav.chipX[i]); b = fmaxf(b, topNav.chipX[i] + topNav.chipW[i]); }
+  float rest = W + 2 * CLOCK_PAD + CLOCK_FACE + CLOCK_IN, room = app_rtl() ? a - (CLOCK_R - CLOCK_PAD + rest) : SB_W - CLOCK_R + CLOCK_PAD - rest - b; return fmaxf(room - 32, 120); }
 void app_clock_face_slot(float *cx, float *cy, float *d) { float W0 = text_width("00:00", CLOCK_PX, 600, -0.6f), right = app_rtl() ? CLOCK_R + W0 : SB_W - CLOCK_R, W = clockW(), ph = CLOCK_PH, py = 50 - ph / 2;
   *d = CLOCK_FACE; *cy = py + ph / 2; *cx = app_rtl() ? right + CLOCK_PAD + clockNameW + CLOCK_FACE / 2 : right - W - CLOCK_PAD - clockNameW - CLOCK_FACE / 2; } /* (as app_clock_draw puts it) */
 static void face_focus(int i, int b);
@@ -379,7 +382,7 @@ void app_clock_draw(float right, float y, float alpha) {
   static float W; static int w12 = -1; if (W <= 0 || w12 != app_clock_12()) { w12 = app_clock_12(); W = text_width(w12 ? "00:00 PM" : "00:00", CLOCK_PX, 600, -0.6f); } /* (the pill as wide as the format's longest time) */ float x0 = right - W; if (alpha < 1) gfx_opacity_push(alpha);
   int wf = clock_face_on(), bar = clockLiquid; clockFaceAsk = 0; static Tween ff; tween_to(&ff, wf && bar && topNav.active && topNav.idx == NAV_FACE ? 1 : 0, 0.22f, EASE_CSS_EASE); if (wf && bar) tween_tick(&ff, DT); /* (the player's pill: the face, never focused) */
   /* focused, the whole glass lights as Settings' and Search's do and opens for the name between the face and the time */
-  char nm[64] = ""; float nmW = 0; if (wf) { const Profile *ap = profiles_get(profiles_active()); if (ap) profiles_short(ap->name, nm, sizeof nm); nmW = nm[0] ? text_width(nm, 28, 700, 0) + 14 : 0; }
+  char nm[64] = ""; float nmW = 0, nmMax = 0; int npx = 28; if (wf) { const Profile *ap = profiles_get(profiles_active()); if (ap) profiles_short(ap->name, nm, sizeof nm); if (nm[0]) { nmMax = bar ? clock_name_room(W) - 14 : 0; if (bar) npx = text_fit_px(nm, 28, 18, 700, 0, nmMax); nmW = text_width(nm, npx, 700, 0); if (bar && nmW > nmMax) nmW = nmMax; nmW += 14; } }
   float ease = ease_apply(EASE_CSS_EASE, bar ? ff.v : 0); float nameW = wf ? nmW * ease : 0; if (bar) clockNameW = nameW;
   int nd = wf && bar && topNav.active && topNav.idx == NAV_FACE; float fpx = 0, fpw = 0, fpy = 0, fph = 0;
   { float ext = wf ? CLOCK_FACE + CLOCK_IN + nameW : 0, ph = CLOCK_PH, pw = W + 2 * CLOCK_PAD + ext, px = x0 - CLOCK_PAD - (app_rtl() ? 0 : ext), py = clockLiquid ? 50 - ph / 2 : y + text_line_height(CLOCK_PX) / 2 - ph / 2; /* (the bar's: on the bar's own line, as the left pill and the tabs are) */ /* a glass pill behind it, the bar's circles' sister (with profiles, the face in it too) */
@@ -403,7 +406,7 @@ void app_clock_draw(float right, float y, float alpha) {
     gfx_opacity_push(1 - k); text_draw(clockOld + n, x0 + pw, y - 5 * k, CLOCK_PX, 600, WHITE_A(230), -0.6f, 0, ALIGN_LEFT); gfx_opacity_pop();
     gfx_opacity_push(k); text_draw(clockTxt + n, x0 + pw, y + 5 * (1 - k), CLOCK_PX, 600, WHITE_A(230), -0.6f, 0, ALIGN_LEFT); gfx_opacity_pop(); }
   if (wf) { float fd = CLOCK_FACE, fy = fpy + fph / 2, fx = app_rtl() ? fpx + fpw - CLOCK_IN - fd / 2 : fpx + CLOCK_IN + fd / 2; whos_bar_face(fx, fy, fd, 0); /* (where the glass drawn puts it: the bar's or the player's) */
-    if (nameW > 1) { float a = clampf((nameW / (nmW > 1 ? nmW : 1) - 0.4f) / 0.6f, 0, 1); gfx_opacity_push(a); text_draw(nm, app_rtl() ? fx - fd / 2 - 10 : fx + fd / 2 + 10, fy - text_line_height(28) / 2.0f, 28, 700, WHITE_A(255), 0, 0, app_rtl() ? ALIGN_RIGHT : ALIGN_LEFT); gfx_opacity_pop(); } /* (the name, as the glass opens) */
+    if (nameW > 1) { float a = clampf((nameW / (nmW > 1 ? nmW : 1) - 0.4f) / 0.6f, 0, 1); gfx_opacity_push(a); text_draw(nm, app_rtl() ? fx - fd / 2 - 10 : fx + fd / 2 + 10, fy - text_line_height(npx) / 2.0f, npx, 700, WHITE_A(255), 0, nmMax, app_rtl() ? ALIGN_RIGHT : ALIGN_LEFT); gfx_opacity_pop(); } /* (the name, as the glass opens) */
     if (bar && alpha > 0.5f && revpanel_page_k() < 0.3f) hit_add_nav(fpx, fy - fph / 2, fpw, fph, face_focus, face_act, NAV_FACE, 0); } /* (the whole glass is the button) */
   if (nd) gfx_offset_pop();
   if (alpha < 1) gfx_opacity_pop();

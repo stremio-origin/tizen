@@ -5,6 +5,7 @@
    from the right); the accent blobs drift behind (app.c, shared with Search); a key-hint bar at the bottom. */
 #include "screens/settings.h"
 #include "screens/whos.h"
+#include "core/profcarry.h"
 #include "core/profiles.h"
 #include "ui/face.h"
 #include "screens/homeedit.h"
@@ -102,7 +103,7 @@ int settings_player_choices(const char *k, const char **v, const char **lb, int 
 static int lookList, openLookList; /* Appearance as the plain list (else two rows: Home Studio, All options as a list) */
 #define NCAT 12
 #define MAXROWS 48
-static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
+static Setting profS[PROF_MAX + 3]; /* Profiles: each one (its editor), Add, Ask at start, on the account (screens/whos.c) */
 static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[6], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
@@ -216,13 +217,14 @@ static unsigned aboutSeen;
 #define PC_H 236.0f
 #define PC_GAP 16.0f
 static float pcFx[PROF_MAX + 2], pcFy[PROF_MAX + 2], pcFd[PROF_MAX + 2]; /* (where each card's face was drawn, on the screen: the editor's grows out of it) */
-static int is_pcard(const Setting *o) { return !strncmp(o->k, "__prof", 6) && strcmp(o->k, "__profAsk"); }
+static int is_pcard(const Setting *o) { return !strncmp(o->k, "__prof", 6) && strcmp(o->k, "__profAsk") && strcmp(o->k, "__profSync"); }
 static float pc_w(void) { return (CLW - 48 - (PC_COLS - 1) * PC_GAP) / PC_COLS; }
 static float pc_x(float clx, int i) { int c = i % PC_COLS; if (app_rtl()) c = PC_COLS - 1 - c; return clx + 24 + c * (pc_w() + PC_GAP); }
 static int prof_opts(void) { int n = 0;
   for (int i = 0; i < profiles_count(); i++) { const Profile *p = profiles_at(i); char k[40]; snprintf(k, sizeof k, "__prof:%s", p->id); set_act(&profS[n], k, p->name[0] ? p->name : "\xe2\x80\xa2", ""); profS[n].raw = 1; n++; }
   if (profiles_count() < PROF_MAX) set_act(&profS[n++], "__profAdd", "Add", "");
   if (profiles_on()) set_s(&profS[n++], "__profAsk", "Ask at start", "", OO, 2, "true");
+  if (profiles_on() && profcarry_can() && sb_signed_in()) set_s(&profS[n++], "__profSync", "Profiles on your Stremio account", "Encrypted. Sign in on another TV or PC and they are there, with their settings", OO, 2, "true");
   return n; }
 static int about_opts(void) {
   int n = 0; const char *av = update_avail(); int st = update_state(); aboutSeen = update_serial();
@@ -338,7 +340,7 @@ static void build(void) {
   play_layout(); S.dirty = 1;
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
-static const char *cur_val(const Setting *o) { if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false"; return store_get(o->k, o->d); }
+static const char *cur_val(const Setting *o) { if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false"; if (!strcmp(o->k, "__profSync")) return profcarry_wanted() ? "true" : "false"; return store_get(o->k, o->d); }
 static int is_switch(const Setting *o) { return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false"); }
 static int font_wt(const Setting *o, const char *v, int w) { if (!strcmp(o->k, "subsFont")) return text_sub_weight(w, atoi(v), 0); if (!strcmp(o->k, "subsFontAr")) return text_sub_weight(w, 0, atoi(v)); return w; } /* a font's own name drawn in it */
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
@@ -409,6 +411,7 @@ static void ab_tick(void) {
 }
 static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "__profAsk")) { int on = !strcmp(v, "true"); if (on != profiles_ask_at_start()) { profiles_set_ask_at_start(on); sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f); } return; } /* (kept in the account's list of profiles, not a setting) */
+  if (!strcmp(o->k, "__profSync")) { int on = !strcmp(v, "true"); if (on != profcarry_wanted()) { profcarry_want(on); if (on) sb_sync_soon(1); sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f); } return; } /* (this device's own choice) */
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) { sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, is_switch(o) ? 0.45f : 0.3f); } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "autoBest") && !strcmp(v, "true") && !best_on()) { if (!best_speed_busy()) { best_caps_probe(NULL, NULL); best_speed_run(on_speed, NULL); } return; }
   if (!strcmp(o->k, "uiLang")) { if (strcmp(v, store_get("uiLang", "auto"))) { store_set("uiLang", v); i18n_init(plat_asset_dir(), v); text_set_rtl(i18n_rtl()); text_gc(); board_invalidate();

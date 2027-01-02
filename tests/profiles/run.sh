@@ -6,3 +6,6 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -Wno-depre
   -I"$ROOT/tests/profiles/stub" -I"$ROOT/tests/sbx/stub" -I"$ROOT/src" -I"$ROOT/third_party/cjson" -I"$ROOT/third_party/crypto" -include "$ROOT/src/core/net.h" \
   "$ROOT/tests/profiles/test_profiles.c" "$ROOT/src/core/store.c" "$ROOT/src/core/profiles.c" "$ROOT/src/core/profsync.c" "$ROOT/src/core/profcarry.c" "$ROOT/third_party/cjson/cJSON.c" "$ROOT/src/core/sbx.c" "$ROOT/src/core/sbrand.c" "$ROOT/third_party/crypto/sbcrypto.c" "$ROOT/third_party/crypto/aes.c" "$ROOT/third_party/crypto/sha256.c" -lz -lm -lpthread -o "$ROOT/build/profiles_test"
 "$ROOT/build/profiles_test"
+# several devices on one account: each a run of its own, its folder kept between them
+D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT; dev() { "$ROOT/build/profiles_test" device "$1" "$D/$2" "$D/account.json"; }
+dev first a; dev new b; dev new c; dev change b; dev changed a; dev changed c; dev otherkey e; dev nokey f; dev changed a

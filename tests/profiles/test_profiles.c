@@ -20,7 +20,7 @@ Uint32 SDL_GetTicks(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t
 void plat_thread_background(int n) { (void)n; }
 
 static int fails, checks;
-#define CHECK(c, what) do { checks++; if (!(c)) { fails++; printf("FAIL %s (line %d)\n", what, __LINE__); } } while (0)
+#define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL "); printf(__VA_ARGS__); printf(" (line %d)\n", __LINE__); } } while (0)
 static char dir[600];
 static void fresh(void) { store_person_attach(NULL, NULL); char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf %s && mkdir -p %s", dir, dir); if (system(cmd)) {} store_init(dir); }
 static char *file_text(const char *name) { char p[800]; snprintf(p, sizeof p, "%s/%s", dir, name); FILE *f = fopen(p, "rb"); if (!f) return NULL; fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *b = malloc((size_t)n + 1); size_t g = fread(b, 1, (size_t)n, f); b[g] = 0; fclose(f); return b; }
@@ -171,7 +171,9 @@ static void test_sync(void) {
 }
 /* the carrier (core/profcarry.c, part 6): off sends nothing; on, the list and each bundle written as hidden entries */
 static pthread_mutex_t pmu = PTHREAD_MUTEX_INITIALIZER; static volatile int posts; static char lastBody[60000]; static NetCb getCb; static void *getUd;
-unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) { pthread_mutex_lock(&pmu); posts++; snprintf(lastBody, sizeof lastBody, "%s", json); if (strstr(url, "datastoreGet")) { getCb = cb; getUd = ud; } pthread_mutex_unlock(&pmu); return 1; }
+static unsigned cloud_post(const char *url, const char *json, NetCb cb, void *ud); static int clouded;
+unsigned net_post_json(const char *url, const char *json, NetCb cb, void *ud) { if (clouded) { pthread_mutex_lock(&pmu); unsigned r = cloud_post(url, json, cb, ud); pthread_mutex_unlock(&pmu); return r; }
+  pthread_mutex_lock(&pmu); posts++; snprintf(lastBody, sizeof lastBody, "%s", json); if (strstr(url, "datastoreGet")) { getCb = cb; getUd = ud; } pthread_mutex_unlock(&pmu); return 1; }
 struct cJSON *net_json(const unsigned char *b) { return cJSON_Parse((const char *)b); }
 void net_json_free(struct cJSON *j) { cJSON_Delete(j); }
 const char *sb_auth_key(void) { return store_get("authKey", NULL); }
@@ -180,8 +182,9 @@ const char *sb_user_id(void) { return "acct0007gggg"; }
 int sb_hidden_id(const char *id) { return id && profcarry_ours(id); }
 static int wait_posts(int want, int ms) { for (int i = 0; i < ms / 50; i++) { profcarry_tick(); if (posts >= want) { usleep(50 * 1000); return posts; } usleep(50 * 1000); } return posts; }
 static void feed(const cJSON *items) { cJSON *o = cJSON_CreateObject(); cJSON_AddItemToObject(o, "result", cJSON_Duplicate(items, 1)); char *t = cJSON_PrintUnformatted(o); cJSON_Delete(o); getCb(200, (const unsigned char *)t, strlen(t), getUd); free(t); }
+/* (the words looked for in sealed text are long ones: three letters come up in it by chance, and this failed now and then) */
 static void test_carry(void) {
-  fresh(); seed_account("acct0007gggg"); profsync_init(); profiles_account_enter("acct0007gggg"); char id[12]; profiles_add("Lee", 9, 4, id, sizeof id);
+  fresh(); seed_account("acct0007gggg"); profsync_init(); profiles_account_enter("acct0007gggg"); char id[12]; profiles_add("Leonardo", 9, 4, id, sizeof id);
   setenv("SB_PROFSYNC", "1", 1); posts = 0; wait_posts(1, 4000); CHECK(posts == 0 && !profcarry_on(), "a build without the secret: on, yet nothing written"); unsetenv("SB_PROFSYNC");
   { uint8_t sec[32]; for (int i = 0; i < 32; i++) sec[i] = (uint8_t)(200 - i); sbx_test_secret(sec); }
   setenv("SB_PROFSYNC", "0", 1); posts = 0; wait_posts(1, 1500); CHECK(posts == 0 && !profcarry_on(), "off: nothing written to the account"); unsetenv("SB_PROFSYNC");
@@ -197,17 +200,17 @@ static void test_carry(void) {
   { cJSON *e = carry_wrap("prefs:abc", NULL, "2026-11-18T10:00:00.000Z"); CHECK(e && !carry_unwrap(e, NULL, 0), "an emptied entry carries nothing"); cJSON_Delete(e); }
   setenv("SB_PROFSYNC", "1", 1); posts = 0; wait_posts(1, 5000); CHECK(posts == 0, "nothing written before the account's own entries were read"); /* (a start that wrote first put this device's list over the account's) */
   profcarry_fetch(); /* (the library's first answer: no entries of ours there, nothing to read) */ posts = 0; wait_posts(1, 8000);
-  CHECK(posts == 1 && strstr(lastBody, "\"type\":\"other\"") && !strstr(lastBody, "origin:") && !strstr(lastBody, "prefs") && !strstr(lastBody, "profiles") && !strstr(lastBody, id) && !strstr(lastBody, "Lee"), "on: written once after the quiet, nothing readable on the wire");
+  CHECK(posts == 1 && strstr(lastBody, "\"type\":\"other\"") && !strstr(lastBody, "origin:") && !strstr(lastBody, "prefs:") && !strstr(lastBody, "profiles") && !strstr(lastBody, id) && !strstr(lastBody, "Leonardo"), "on: written once after the quiet, nothing readable on the wire");
   posts = 0; wait_posts(1, 3000); CHECK(posts == 0, "on, nothing changed: nothing written again");
   /* entries from before the seal: read, merged, written sealed, emptied */
   profcarry_seen("origin:profiles", 1000); profcarry_fetch(); CHECK(getCb != NULL, "the old entry asked for");
-  { cJSON *lst = profiles_list_json(); cJSON *rec = cJSON_Parse("{\"id\":\"kimkimki\",\"name\":\"Kim\",\"face\":{\"s\":3,\"p\":2},\"ord\":5,\"r\":5,\"by\":\"zzzzzzzz\"}"); cJSON_AddItemToArray(lst, rec);
+  { cJSON *lst = profiles_list_json(); cJSON *rec = cJSON_Parse("{\"id\":\"kimkimki\",\"name\":\"Kimberly\",\"face\":{\"s\":3,\"p\":2},\"ord\":5,\"r\":5,\"by\":\"zzzzzzzz\"}"); cJSON_AddItemToArray(lst, rec);
     cJSON *payload = cJSON_CreateObject(); cJSON_AddNumberToObject(payload, "v", 1); cJSON_AddItemToObject(payload, "list", lst); char *txt = cJSON_PrintUnformatted(payload); cJSON_Delete(payload);
     cJSON *items = cJSON_CreateArray(); cJSON *old = cJSON_CreateObject(); cJSON_AddStringToObject(old, "_id", "origin:profiles"); cJSON_AddStringToObject(old, "name", txt); cJSON_AddStringToObject(old, "type", "other"); cJSON_AddItemToArray(items, old); free(txt);
     posts = 0; feed(items); cJSON_Delete(items); }
   CHECK(profiles_get("kimkimki") != NULL, "an old plain entry merged");
   wait_posts(1, 8000);
-  CHECK(posts == 1 && strstr(lastBody, "\"_id\":\"origin:profiles\",\"name\":\"\"") && !strstr(lastBody, "Kim"), "then written sealed, and the old one emptied");
+  CHECK(posts == 1 && strstr(lastBody, "\"_id\":\"origin:profiles\",\"name\":\"\"") && !strstr(lastBody, "Kimberly"), "then written sealed, and the old one emptied");
   /* a sealed entry read back (on the worker) */
   { cJSON *lst = profiles_list_json(); cJSON *rec = cJSON_Parse("{\"id\":\"annannan\",\"name\":\"Ann\",\"face\":{\"s\":4,\"p\":1},\"ord\":6,\"r\":5,\"by\":\"zzzzzzzz\"}"); cJSON_AddItemToArray(lst, rec);
     cJSON *payload = cJSON_CreateObject(); cJSON_AddNumberToObject(payload, "v", 1); cJSON_AddItemToObject(payload, "list", lst);
@@ -317,7 +320,50 @@ static void test_addons(void) {
     int ch = back ? profsync_merge_bundle(b, back, NULL) : 0; profiles_use(b); wait_switch();
     CHECK(ch == 0 && !strcmp(store_get("adOn_com.a", ""), "true"), "an older entry from the account never undoes a newer switch here");
     cJSON_Delete(back); cJSON_Delete(it); cJSON_Delete(bb); profiles_use(PROF_MAIN); wait_switch(); } }
-int main(void) {
+/* ---- several devices on one account, each a run of this program with a folder of its own ("device <what> <dir> <account file>"):
+   one that has profiles already, new ones after it, one with another build's secret, one with none ---- */
+static char cloudF[600]; static cJSON *askIds; static NetCb askCb; static void *askUd; static int gets;
+static cJSON *cloud_read(void) { FILE *f = fopen(cloudF, "rb"); if (!f) return cJSON_CreateObject(); fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); char *b = malloc((size_t)n + 1); b[fread(b, 1, (size_t)n, f)] = 0; fclose(f); cJSON *j = cJSON_Parse(b); free(b); return j ? j : cJSON_CreateObject(); }
+static void cloud_write(cJSON *j) { char *t = cJSON_PrintUnformatted(j); FILE *f = fopen(cloudF, "wb"); if (f) { fwrite(t, 1, strlen(t), f); fclose(f); } free(t); }
+static unsigned cloud_post(const char *url, const char *json, NetCb cb, void *ud) { cJSON *o = cJSON_Parse(json); const cJSON *e;
+  if (strstr(url, "datastoreGet")) { cJSON_Delete(askIds); askIds = cJSON_DetachItemFromObjectCaseSensitive(o, "ids"); askCb = cb; askUd = ud; gets++; CHECK(cJSON_GetArraySize(askIds) <= 100, "100 to a request"); }
+  else { cJSON *c = cloud_read(); cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(o, "changes")) { cJSON *w = cJSON_CreateObject(); cJSON_AddItemToObject(w, "it", cJSON_Duplicate(e, 1)); const cJSON *was = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(c, e->child->valuestring), "n"); cJSON_AddNumberToObject(w, "n", (was ? was->valuedouble : 0) + 1); cJSON_DeleteItemFromObjectCaseSensitive(c, e->child->valuestring); cJSON_AddItemToObject(c, e->child->valuestring, w); } cloud_write(c); cJSON_Delete(c); cb(200, (const unsigned char *)"{}", 2, ud); }
+  cJSON_Delete(o); return 1; }
+static int cloud_n(void) { cJSON *c = cloud_read(); int n = cJSON_GetArraySize(c); cJSON_Delete(c); return n; }
+static void answer(void) { pthread_mutex_lock(&pmu); cJSON *ids = askIds; askIds = NULL; NetCb cb = askCb; void *ud = askUd; cJSON *c = ids ? cloud_read() : NULL; pthread_mutex_unlock(&pmu); if (!ids) return;
+  cJSON *o = cJSON_CreateObject(), *a = cJSON_AddArrayToObject(o, "result"); const cJSON *e; cJSON_ArrayForEach(e, ids) { const cJSON *it = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(c, e->valuestring), "it"); if (it) cJSON_AddItemToArray(a, cJSON_Duplicate(it, 1)); }
+  char *t = cJSON_PrintUnformatted(o); cJSON_Delete(o); cJSON_Delete(c); cJSON_Delete(ids); cb(200, (const unsigned char *)t, strlen(t), ud); free(t); }
+static void sync_now(void) { pthread_mutex_lock(&pmu); cJSON *c = cloud_read(); pthread_mutex_unlock(&pmu); const cJSON *e; cJSON_ArrayForEach(e, c) if (sb_hidden_id(e->string)) profcarry_seen(e->string, cJSON_GetObjectItemCaseSensitive(e, "n")->valuedouble); cJSON_Delete(c); profcarry_fetch(); } /* (how many times it was written, for its date) */
+static void live(int ms) { for (int i = 0; i < ms / 20; i++) { answer(); profcarry_tick(); usleep(20 * 1000); } }
+static cJSON *person(const char *id) { static char f[1200]; if (!strcmp(id, PROF_MAIN)) return cJSON_Duplicate(store_tree(1), 1); profiles_file_of(id, f, sizeof f); store_writes_wait(); cJSON *t = store_read_json(f, NULL); return t ? t : cJSON_CreateObject(); }
+static const char *val(const char *id, const char *k) { static char o[20000]; cJSON *t = person(id); const cJSON *v = cJSON_GetObjectItemCaseSensitive(t, k); snprintf(o, sizeof o, "%s", cJSON_IsString(v) ? v->valuestring : ""); cJSON_Delete(t); return o; }
+static int titles(const char *id) { cJSON *t = person(id); int n = cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(t, "lib")); cJSON_Delete(t); return n; }
+static const char *by_name(const char *n) { for (int i = 0; i < profiles_count(); i++) if (!strcmp(profiles_at(i)->name, n)) return profiles_at(i)->id; return ""; }
+static const char *home_long(void) { static char h[900]; if (!h[0]) { strcpy(h, "{\"o\":["); for (int i = 0; i < 40; i++) sprintf(h + strlen(h), "%s\"row-number-%d\"", i ? "," : "", i); strcat(h, "]}"); } return h; }
+static void fill_lib(const char *id, int n) { cJSON *t = person(id), *l = cJSON_CreateObject(); char f[1200]; for (int i = 0; i < n; i++) { char k[16]; snprintf(k, sizeof k, "tt%07d", i); cJSON *it = cJSON_AddObjectToObject(l, k); cJSON_AddStringToObject(it, "_id", k); cJSON_AddStringToObject(it, "name", "Secret Film"); cJSON_AddStringToObject(it, "type", "movie"); cJSON_AddStringToObject(it, "_mtime", "2026-12-01T10:00:00.000Z"); }
+  cJSON_DeleteItemFromObjectCaseSensitive(t, "lib"); cJSON_AddItemToObject(t, "lib", l); profiles_file_of(id, f, sizeof f); store_write_json(f, t); store_writes_wait(); cJSON_Delete(t); }
+static void has_all(const char *who, const char *accent) { const char *lee = by_name("Leonardo"), *kim = by_name("Kimberly"); printf("%s: %d profiles, %d and %d titles, %d requests\n", who, profiles_count(), titles(lee), titles(kim), gets);
+  CHECK(profiles_count() == 3 && *lee && *kim, "every profile"); CHECK(titles(lee) == 230 && titles(kim) == 3, "the library of each, all of it");
+  const Profile *p = profiles_get(lee); CHECK(p && p->seed == 9 && p->pal == 4, "its face"); CHECK(profiles_locked(kim) && profiles_check_pin(kim, "4321") && !profiles_check_pin(kim, "1111"), "a code");
+  CHECK(!strcmp(val(lee, "uiLang"), "it"), "a setting it was born with (%s)", val(lee, "uiLang")); CHECK(!strcmp(val(lee, "accent"), accent), "one of its own (%s)", val(lee, "accent")); CHECK(!strcmp(val(lee, "homeLayout"), home_long()), "Home as arranged"); CHECK(!strcmp(val(lee, "aspect_tt1"), "fill"), "a film's picture size"); CHECK(!strcmp(val(PROF_MAIN, "subsLang"), "ita"), "the main profile's own"); }
+static int device(const char *what, const char *d, const char *acct) {
+  snprintf(dir, sizeof dir, "%s", d); snprintf(cloudF, sizeof cloudF, "%s", acct); int first = !strcmp(what, "first"), none = !strcmp(what, "nokey"), other = !strcmp(what, "otherkey");
+  char cmd[700]; snprintf(cmd, sizeof cmd, "mkdir -p %s", dir); if (system(cmd)) {} store_init(dir); if (!store_get("authKey", NULL)) seed_account("acct0007gggg"); { char c[40]; snprintf(c, sizeof c, "%08x-0000", (unsigned)getpid()); if (!strcmp(store_get("castId", ""), "deadbeef-0000-0000-0000-000000000000")) store_set("castId", c); }
+  if (!none) { uint8_t sec[32]; for (int i = 0; i < 32; i++) sec[i] = (uint8_t)(other ? 7 * i : 200 - i); sbx_test_secret(sec); }
+  profsync_init(); profiles_account_enter("acct0007gggg"); live(100); /* (frames drawn before the library answers, as in the app) */ int n0 = cloud_n();
+  if (first) { char lee[12], kim[12]; store_set("uiLang", "it"); store_set("subsLang", "ita"); CHECK(profiles_add("Leonardo", 9, 4, lee, sizeof lee) && profiles_add("Kimberly", 3, 2, kim, sizeof kim), "two made");
+    profiles_set_pin(kim, "4321"); profiles_use(lee); wait_switch(); store_set("accent", "violet"); store_set("homeLayout", home_long()); store_set("aspect_tt1", "fill"); store_flush(); profiles_use(PROF_MAIN); wait_switch(); fill_lib(lee, 230); fill_lib(kim, 3);
+    sync_now(); live(14000); CHECK(cloud_n() >= 237, "all of it written (%d)", cloud_n());
+    cJSON *c = cloud_read(); char *t = cJSON_PrintUnformatted(c); /* (long ones: three letters in a million of sealed text come up by chance) */ static const char *const W[] = { "Leonardo", "Kimberly", "Secret Film", "tt0000001", "violet", "profiles", "prefs:", "uiLang", "row-number", "origin", "Stremio Origin" }; for (size_t i = 0; i < sizeof W / sizeof *W; i++) CHECK(!strstr(t, W[i]), "%s is readable on the account", W[i]); free(t); cJSON_Delete(c);
+    int n1 = cloud_n(); live(5000); CHECK(cloud_n() == n1, "then quiet"); }
+  else if (!strcmp(what, "new")) { CHECK(profiles_count() == 1, "new: main alone"); store_set("accent", "red"); /* (its own main's) */ live(1000); CHECK(cloud_n() == n0 && !gets, "nothing written before the account was read"); sync_now(); live(4500); has_all("a new device", "violet"); CHECK(gets == 3, "%d requests", gets); live(4000); }
+  else if (!strcmp(what, "change")) { sync_now(); live(1000); has_all("again", "violet"); const char *lee = by_name("Leonardo"); char id[12]; snprintf(id, sizeof id, "%s", lee); profiles_use(id); wait_switch(); store_set("accent", "green"); profiles_set_face(PROF_MAIN, 5, 11); store_flush(); live(5000); }
+  else if (!strcmp(what, "changed")) { sync_now(); live(5000); has_all("after another one's change", "green"); CHECK(profiles_get(PROF_MAIN)->seed == 5 && profiles_get(PROF_MAIN)->pal == 11, "main's face, chosen on the other one"); }
+  else { cJSON *was = cloud_read(), *e; sync_now(); live(6000); CHECK(profiles_count() == 1, "%s: nobody else's profiles", what); cJSON *now = cloud_read(); int same = 1; cJSON_ArrayForEach(e, was) if (!cJSON_Compare(e, cJSON_GetObjectItemCaseSensitive(now, e->string), 1)) same = 0;
+    CHECK(same && (none ? cloud_n() == n0 : cloud_n() > n0), "%s: nothing of theirs touched, its own beside them", what); cJSON_Delete(was); cJSON_Delete(now); }
+  store_flush(); store_writes_wait(); printf("%s: %d checks, %d failed\n", what, checks, fails); return fails ? 1 : 0; }
+int main(int argc, char **argv) {
+  if (argc == 5 && !strcmp(argv[1], "device")) { clouded = 1; return device(argv[2], argv[3], argv[4]); }
   snprintf(dir, sizeof dir, "%s/sb-profiles-test-%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
   test_rule1(); test_routing(); test_lock(); test_merge(); test_parking(); test_recovery(); test_sync(); test_sets(); test_carry(); test_cap(); test_addons();
   char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}

@@ -79,6 +79,7 @@ static float fa(Tween *t, int on) { tween_to(t, on ? 1.0f : 0.0f, on ? 0.16f : 0
 /* ---- opening, closing ---- */
 static void start_text(int on) { if (plat_text_input()) { if (on) SDL_StartTextInput(); else SDL_StopTextInput(); } else if (on) osk_open(&W.osk); else osk_close(&W.osk); W.typing = on; }
 static void open_page(int mode) {
+  if (!W.open) sb_sync_within(10000); /* (the faces and names as the other devices have them now, and a change made here newer than theirs) */
   if (!W.open) { memset(&W.grow, 0, sizeof W.grow); W.openAt = app_now(); tween_set(&W.in, 0); orbs_place(&W.co, 0, 1.8f); uint32_t g = face_glow(0, profiles_at(0)->pal); W.glow[0] = (g >> 16) & 255; W.glow[1] = (g >> 8) & 255; W.glow[2] = g & 255; }
   W.open = 1; W.closing = 0; W.choosing = 0; W.mode = W.prev = mode; W.modeAt = 0; W.holding = 0; tween_to(&W.in, 1, 0.45f, EASE_OUT); tween_set(&W.modeK, 0); tween_to(&W.modeK, 1, 0.4f, EASE_OUT);
   for (int i = 0; i <= PROF_MAX; i++) W.blinkAt[i] = app_now() + 1.5 + i * 0.7;
@@ -92,7 +93,9 @@ int whos_covers(void) { return W.open && !W.closing && !W.choosing && W.in.v >= 
 
 /* every start (and every sign-in): after the splash, before anything else asks for the screen (a phone's play goes first); one profile too */
 static int rsPending; static void remote_switch_now(void); /* (a phone's switch waiting for the film to close) */
+static char selId[12]; /* whose tile is in focus ("+": Add), for a list that changes under it */
 void whos_tick(void) {
+  if (W.open && W.mode == M_PICK) snprintf(selId, sizeof selId, "%s", is_add(W.sel) ? "+" : profiles_at(W.sel)->id);
   if (rsPending && !player_open() && !profiles_switching()) remote_switch_now(); /* (the film closed: the phone's switch now) */
   if (SCR == SCR_LOGIN) { W.startShown = 0; return; } /* (signing in: the page comes once Home is there, as at a start) */
   if (W.startShown || !app_splash_done) return;
@@ -439,7 +442,8 @@ static void strip_draw_(void) {
     hit_add(cx - c / 2, cy - c / 2, c, c + 40, hit_strip, NULL, i, 0); gfx_opacity_pop(); } }
 static int strip_origin(float *x, float *y) { *x = (float)S.sel * 100; *y = 100; return 1; }
 static Screen strip = { NULL, NULL, strip_key, strip_tick, strip_draw, NULL, NULL, NULL, strip_origin, NULL };
-void whos_strip_open(void) { if (!profiles_on() || player_open()) return; S.n = 0; for (int i = 0; i < profiles_count() && S.n <= PROF_MAX; i++) if (strcmp(profiles_at(i)->id, profiles_active())) S.idx[S.n++] = i; /* (the one watching is in the clock already: only the others) */
+static void strip_list(void) { S.n = 0; for (int i = 0; i < profiles_count() && S.n <= PROF_MAX; i++) if (strcmp(profiles_at(i)->id, profiles_active())) S.idx[S.n++] = i; } /* (the one watching is in the clock already: only the others) */
+void whos_strip_open(void) { if (!profiles_on() || player_open()) return; strip_list();
   S.open = 1; S.closing = 0; S.sel = 0; S.at = app_now(); for (int i = 0; i <= PROF_MAX + 1; i++) { tween_set(&S.fS[i], i == 0); S.g[i].s = 1; S.g[i].v = 0; } tween_set(&S.in, 0); tween_to(&S.in, 1, 0.22f, EASE_OUT); app_overlay = &strip; }
 
 /* ---- what a switch starts again: everything that keeps a person's state ---- */
@@ -449,7 +453,14 @@ void whos_person_refresh(void) {
   accent_apply(); app_refresh_boards();
   { static unsigned sig; unsigned s = sb_addons_sig(); if (sig && s != sig) { extern void board_addons_changed(void); board_addons_changed(); fprintf(stderr, "[profiles] this profile's addons differ: Home and Discover made again\n"); } sig = s; } } /* (addons on and off are a person's) */
 void whos_init(void) { profiles_on_switch(whos_person_refresh); }
-void profcarry_applied(void) { whos_person_refresh(); } /* (the account brought new preferences or profiles: the pages again, once) */
+/* the list changed while one of its pages is open: the same tile in focus, the editor with the face as it is now, the quick switch's faces counted again */
+static void pages_follow(void) {
+  if (S.open) { strip_list(); if (S.sel > S.n) S.sel = S.n; }
+  if (!W.open) return;
+  if (W.mode == M_PICK && !W.choosing && selId[0]) W.sel = selId[0] == '+' && tiles() > profiles_count() ? profiles_count() : index_of(selId);
+  const Profile *p = W.mode == M_EDIT && W.edId[0] && !W.sub ? profiles_get(W.edId) : NULL; if (!p || p->del) return;
+  W.seed = p->seed; W.pal = p->pal; if (!W.typing) profiles_short(p->name, W.name, sizeof W.name); }
+void profcarry_applied(void) { pages_follow(); lib_invalidate(); whos_person_refresh(); } /* (the account brought new preferences or profiles: the pages again, once) */
 /* a cast that ended with nobody chosen: the page, the caster's face in focus (one OK; a locked one stays locked) */
 /* a paired phone switched person (the phone asked for the code of a locked one already: the same key, so none here):
    the TV follows with the quick switch's motion from its clock, the chime and a word saying which phone; Who's

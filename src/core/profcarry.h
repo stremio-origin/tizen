@@ -1,6 +1,7 @@
 /* Profiles through the account (part 6, shared core): a few hidden entries in the Stremio library carry the list of
    profiles, each person's preferences and each extra profile's library, so they reach every device the account is on.
-   ON (the owner, 2026-11-18). SB_PROFSYNC=0 turns it off for development runs on a real account; no row in Settings.
+   ON (the owner, 2026-11-18). SB_PROFSYNC=0 turns it off for development runs on a real account; a row in
+   Settings > Profiles does it for one device, when the build has a secret.
    Sealed (the owner, 2026-11-19; core/sbx.h): an entry's id is 24 random-looking characters keyed to the account, its
    "name" the sealed payload at one of a few sizes, the rest a complete library item (type "other", removed, not
    temp, a full state). Names inside (never on the wire): "profiles", "prefs:<id>", "lib:<id>:<titleId>". Entries
@@ -11,6 +12,9 @@
 #define SB_PROFCARRY_H
 #include <stddef.h>
 #include "cJSON.h"
+int    profcarry_can(void);                      /* this build has a secret: it can */
+int    profcarry_wanted(void);                   /* as set on this device (Settings > Profiles), on by default */
+void   profcarry_want(int on);
 int    profcarry_on(void);
 int    profcarry_ours(const char *id);           /* one of the app's own entries (sealed for this account, or an old plain one) */
 /* the codec: one library item carrying a payload under a name, and back (NULL: not sealed / not ours or empty; delete it) */

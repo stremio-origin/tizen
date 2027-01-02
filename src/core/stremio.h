@@ -46,6 +46,7 @@ void sb_sync_addons(void (*cb)(int changed, void *ud), void *ud); /* changed: 1 
 void sb_addon_sync_counts(int *added, int *removed); /* the last sync's addons in and out */
 void sb_pull_library(void (*cb)(int changed, void *ud), void *ud);
 void sb_sync_soon(int force);          /* pull if the last one was a while ago (core/sync.c: boards rebuild when it changed) */
+void sb_sync_within(unsigned ms);      /* the same, unless the last one began less than ms ago */
 unsigned sb_lib_sync_age(void);        /* ms since the last library pull began (huge when none yet) */
 cJSON *sb_addons(void);                /* the installed addon list (array), including those off on this TV */
 int  sb_addon_on(const cJSON *addon);  /* not switched off on this TV ("adOn_<key>") */

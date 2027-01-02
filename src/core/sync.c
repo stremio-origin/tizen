@@ -28,11 +28,12 @@ static void on_addons(int changed, void *ud) {
   toast(T("Addons updated"), 2600, NULL);
   board_invalidate(); if (SCR == SCR_HOME && !player_open()) board_rebuild();
 }
-void sb_sync_soon(int force) {
-  if (!libBoot) return; /* the pull a moment after start covers it */
-  if (!force && sb_lib_sync_age() < 60000) return;
+void sb_sync_within(unsigned ms) {
+  if (!libBoot || !sb_signed_in()) return; /* the pull a moment after start covers it */
+  if (sb_lib_sync_age() < ms) return;
   sb_pull_library(on_lib, NULL);
 }
+void sb_sync_soon(int force) { sb_sync_within(force ? 0 : 60000); }
 static void on_trakt_watchlist(void) { extern void board_reask_url_prefix(const char *pfx); traktrows_forget_watchlist(); board_reask_url_prefix("trakt:w/"); } /* (Trakt's watchlist changed elsewhere: its two rows asked again where they are) */
 void sync_init(void) {
   tw_watchlist_hook = on_trakt_watchlist; tw_rows_hook = traktrows_on;
@@ -47,7 +48,9 @@ void sync_tick(void) {
   if (!libBoot && now - bootAt >= 0.7) { libBoot = 1; sb_pull_library(on_lib, NULL); }
   if (!addonBoot && now - bootAt >= 0.9) { addonBoot = 1; sb_sync_addons(on_addons, NULL); }
   if (resumed) { resumed = 0; tw_check_soon(); /* (Trakt: what changed while away, now) */ if (sb_signed_in()) { sb_sync_soon(1); if (addonBoot) sb_sync_addons(on_addons, NULL); } /* (the addons too: one set up again on another device meanwhile) */ extern void app_trailer_wait(void); app_trailer_wait(); } /* back from another app, or relaunched (a phone's relaunch: its play comes before any trailer) */
-  if (now - idleAt >= 240) { idleAt = now; if (!away && app_idle() > 20 && sb_signed_in()) sb_sync_soon(0); }
+  /* every two minutes (four over a film), in a pause of the remote: one in use at that moment waits for the pause, it does not skip the turn (a
+     face changed on one TV was four minutes, or eight, on its way to the other) */
+  if (now - idleAt >= (player_open() ? 240 : 120) && !away && app_idle() > (player_open() ? 20 : 5)) { idleAt = now; sb_sync_soon(0); }
   if (rebuildWanted && (app_idle() >= 0.7 || now - rebuildSince >= 5)) {
     rebuildWanted = 0;
     if ((SCR == SCR_HOME || SCR == SCR_LIB) && !player_open()) board_rebuild(); /* elsewhere: rebuilt when shown */
